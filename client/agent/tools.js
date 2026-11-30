@@ -1,6 +1,7 @@
 /*
  * FrameTrail-Conversational-UI — the model's tools (ConversationalUI.agent.tools):
- * the operations of shared/operations.json as Mistral function tools, each
+ * the operations of shared/operations.json as function tools (Chat Completions;
+ * models/anthropic.js turns them into Claude's), each
  * with its input schema made to stand alone.
  *
  *     agent.tools(store);   // [{ type: 'function', function: { name, description, parameters } }]
@@ -151,7 +152,7 @@
 
     /**
      * I return the tools for a conversation about the store's hypervideo:
-     * every operation the user may use now, as a Mistral function tool.
+     * every operation the user may use now, as a function tool.
      *
      * @param {Object} store
      * @return {Array}

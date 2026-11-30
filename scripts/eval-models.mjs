@@ -1,18 +1,24 @@
 /*
- * The tool-calling evaluation: how well Mistral's models do the chat panel's
- * work. Each task of shared/eval/tasks.json is sent as the first message of a
- * new conversation (client/agent/) about a fresh model store over the task
- * file's data set, through the direct adapter, and its checks are run on what
- * the store holds afterwards. The default model (ui/panel.js, DEFAULT_MODEL)
- * is chosen by this; run it again when Mistral changes its models.
+ * The tool-calling evaluation: how well the models of Mistral (or Claude's)
+ * do the chat panel's work. Each task of shared/eval/tasks.json is sent as
+ * the first message of a new conversation (client/agent/) about a fresh model
+ * store over the task file's data set, through the direct adapter, and its
+ * checks are run on what the store holds afterwards. Mistral's default model
+ * (ui/panel.js, DEFAULT_MODELS) is chosen by this; run it again when Mistral
+ * changes its models.
  *
  *     bash scripts/build.sh
  *     node scripts/eval-models.mjs --key-file=<file> --models=ministral-14b-latest,mistral-medium-latest
+ *     node scripts/eval-models.mjs --provider=anthropic --key-file=<file> --models=claude-opus-5-5
  *
- * --key-file=<file> or MISTRAL_API_KEY: a Mistral API key (never printed).
- * --models=a,b       the models (default: every chat model with tools that
- *                    /v1/models lists, aliases once, that answers at all: on
- *                    the free plan some models allow no requests).
+ * --provider=<name>  mistral (default) or anthropic.
+ * --key-file=<file> or MISTRAL_API_KEY / ANTHROPIC_API_KEY: the provider's
+ *                    API key (never printed).
+ * --models=a,b       the models (default for Mistral: every chat model with
+ *                    tools that /v1/models lists, aliases once, that answers
+ *                    at all: on the free plan some models allow no requests;
+ *                    for Claude, whose every request is paid, only
+ *                    claude-opus-5-5).
  * --task=<text>      only tasks whose name contains it.
  * --repeat=<n>       run each task n times (default 1).
  * --json=<file>      write every run's details there.
@@ -39,8 +45,12 @@ const args = Object.fromEntries(process.argv.slice(2).map((arg) => {
     return [m[1], m[2] === undefined ? true : m[2]];
 }));
 
-const key = (args['key-file'] ? fs.readFileSync(args['key-file'], 'utf8') : (process.env.MISTRAL_API_KEY || '')).trim();
-if (!key) { console.error('No key: --key-file=<file> or MISTRAL_API_KEY'); process.exit(2); }
+const provider = String(args.provider || 'mistral');
+if (provider !== 'mistral' && provider !== 'anthropic') { console.error('--provider is mistral or anthropic'); process.exit(2); }
+
+const KEY_VARIABLE = (provider === 'anthropic') ? 'ANTHROPIC_API_KEY' : 'MISTRAL_API_KEY';
+const key = (args['key-file'] ? fs.readFileSync(args['key-file'], 'utf8') : (process.env[KEY_VARIABLE] || '')).trim();
+if (!key) { console.error('No key: --key-file=<file> or ' + KEY_VARIABLE); process.exit(2); }
 if (!fs.existsSync(BUNDLE)) { console.error('No build: run bash scripts/build.sh first'); process.exit(2); }
 
 
@@ -64,6 +74,8 @@ vm.runInContext(fs.readFileSync(BUNDLE, 'utf8'), context, { filename: 'frametrai
 const ns   = context.FrameTrailConversationalUI,
       ops  = ns.ops,
       json = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+
+const direct = () => ns.models[provider]({ key });
 
 const TASKS = JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'eval', 'tasks.json'), 'utf8')),
       DATA  = JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'fixtures', 'data', TASKS.data + '.json'), 'utf8'));
@@ -157,7 +169,7 @@ async function runTask(model, task) {
 
     const store   = ops.modelStore(json(DATA), { user: TASKS.user, duration: TASKS.duration }),
           before  = JSON.stringify(json(store.data())),
-          adapter = ns.models.mistral({ key }),
+          adapter = direct(),
           counted = { requests: 0, limited: 0 },
           post    = adapter.post;
 
@@ -190,7 +202,9 @@ async function runTask(model, task) {
 
 async function answers(model) {
     try {
-        await ns.models.chat({ post: ns.models.mistral({ key }).post, streaming: false }, { model, max_tokens: 3, messages: [{ role: 'user', content: 'Say OK' }] });
+        const adapter = direct();
+        adapter.streaming = false;
+        await ns.models.chat(adapter, { model, max_tokens: 3, messages: [{ role: 'user', content: 'Say OK' }] });
         return true;
     } catch (e) {
         return e.code !== 'rateLimit' && e.code !== 'model';
@@ -199,8 +213,12 @@ async function answers(model) {
 
 let models = args.models ? String(args.models).split(',').map((m) => m.trim()).filter(Boolean) : null;
 
+if (!models && provider === 'anthropic') {
+    models = ['claude-opus-5-5'];
+}
+
 if (!models) {
-    const listed = await ns.models.mistral({ key }).listModels();
+    const listed = await direct().listModels();
     models = [];
     for (const entry of listed) {
         if (await answers(entry.id)) { models.push(entry.id); } else { console.log('skipped (no requests allowed): ' + entry.id); }

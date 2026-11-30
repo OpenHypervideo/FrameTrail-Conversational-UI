@@ -1,11 +1,11 @@
 ---
 name: review-eval
-description: Run the add-on's tool-calling evaluation against Mistral (scripts/eval-models.mjs), work out why tasks failed (prompt text, operation description, operation behaviour, type knowledge, the task itself, or a model limit), propose and try the smallest fixes on the failing tasks only, and write a short report into the git-ignored plans/eval/. Use when asked to run, review or improve the evaluation, or after changing the prompts, the operations or the default model.
+description: Run the add-on's tool-calling evaluation against Mistral, or Claude with --provider=anthropic (scripts/eval-models.mjs), work out why tasks failed (prompt text, operation description, operation behaviour, type knowledge, the task itself, or a model limit), propose and try the smallest fixes on the failing tasks only, and write a short report into the git-ignored plans/eval/. Use when asked to run, review or improve the evaluation, or after changing the prompts, the operations or the default model.
 ---
 
 # Review an evaluation run
 
-The evaluation (`scripts/eval-models.mjs`, tasks in `shared/eval/tasks.json`) sends each task as the first message of a new conversation about a model store over `shared/fixtures/data/lecture.json`, through Mistral's API, and checks the store afterwards. This skill runs it, finds out why tasks failed and tries the smallest fixes. It never commits.
+The evaluation (`scripts/eval-models.mjs`, tasks in `shared/eval/tasks.json`) sends each task as the first message of a new conversation about a model store over `shared/fixtures/data/lecture.json`, through Mistral's API (or Claude's, with `--provider=anthropic`), and checks the store afterwards. This skill runs it, finds out why tasks failed and tries the smallest fixes. It never commits.
 
 ## Before running
 
@@ -13,6 +13,7 @@ The evaluation (`scripts/eval-models.mjs`, tasks in `shared/eval/tasks.json`) se
 - The FrameTrail working copy is `FRAMETRAIL_DIR` or `../frametrail`. Check that `node tests/run-js.mjs` passes; a failing test is fixed before anything is evaluated.
 - The key is in `plans/a7-validation/.mistral-key`. Pass it as `--key-file=plans/a7-validation/.mistral-key`; never print it, never put it in a report.
 - It is the maintainer's free Mistral plan: every run costs quota, and some models always answer 429 there. The model is `ministral-14b-latest` unless the user names another. Before a full run of more than one model, or with `--repeat` above 3, say how many tasks that is and ask.
+- Claude (`--provider=anthropic`, a Claude key the user names, `--key-file` or `ANTHROPIC_API_KEY`): every request is paid. Run it only when the user asks for Claude, say how many tasks and which models first, and ask; the model is `claude-opus-5-5` unless the user names another.
 
 ## 1. Run
 

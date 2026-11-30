@@ -1,19 +1,25 @@
 /*
- * FrameTrail-Conversational-UI — Mistral's Chat Completions API
- * (ConversationalUI.models.chat): one request, streamed or not, read into the
- * assistant's message, whichever adapter carries it (models/mistral.js
- * directly, models/relay.js through the server).
+ * FrameTrail-Conversational-UI — one request to the model
+ * (ConversationalUI.models.chat): streamed or not, read into the assistant's
+ * message, whichever adapter carries it (models/mistral.js and
+ * models/anthropic.js directly, models/relay.js through the server).
  *
  *     models.chat(adapter, { model, messages, tools, tool_choice: 'auto' }, { signal, onText })
  *         .then(function(answer) { answer.message; answer.finishReason; answer.usage; });
+ *
+ * The request and the answer are in the shape of Chat Completions (Mistral's
+ * API), whatever the adapter speaks: its format (adapter.format, a name in
+ * models.formats) says how a request goes on the wire and how its answer is
+ * read. 'chat' (the default, here) is Chat Completions itself; 'anthropic'
+ * (models/anthropic.js) is Claude's Messages API.
  *
  * An adapter has post(body, signal) → a promise of a fetch Response (or an
  * object with ok, status, headers.get(), text() and, when streaming, body);
  * chat() writes the request body's stream field. Errors are chat errors
  * (chatError) with a code the panel puts into words: key, model, rateLimit
- * (with retryAfter in seconds when the answer said), request, service,
- * network, stopped, or what the relay names (login, quota, notConfigured,
- * notAllowed).
+ * (with retryAfter in seconds when the answer said), billing, refused, cors,
+ * request, service, network, stopped, or what the relay names (login, quota,
+ * notConfigured, notAllowed).
  */
 
 (function(ConversationalUI) {
@@ -24,6 +30,9 @@
     var FIRST_CHUNK_TIMEOUT = 30000;
 
     var RELAY_CODES = ['login', 'quota', 'notConfigured', 'notAllowed'];
+
+    // How each wire format sends a request and reads its answer (see format() below).
+    var formats = models.formats = models.formats || {};
 
 
     /* ------------------------------------------------------------------ */
@@ -56,7 +65,8 @@
         return isFinite(date) ? Math.max(0, Math.round((date - Date.now()) / 1000)) : undefined;
     }
 
-    // What an error answer says: Mistral's { message }, { error: { message } }, or a list of validation details.
+    // What an error answer says: Mistral's { message }, { error: { message } } (also Anthropic's
+    // { type: 'error', error: { type, message, details } }), or a list of validation details.
     function detailOf(text) {
         var json = null;
         try { json = JSON.parse(text); } catch (e) { return { message: String(text || '').slice(0, 500) }; }
@@ -72,6 +82,8 @@
         return {
             message:  message,
             code:     (error && typeof error.code === 'string') ? error.code : undefined,
+            // Anthropic's: why a 429 is a spending cap rather than a rate limit.
+            reason:   (error && isObject(error.details) && typeof error.details.error_code === 'string') ? error.details.error_code : undefined,
             // A gateway's quota refusal says for how long and until when.
             period:   (error && typeof error.period === 'string') ? error.period : undefined,
             resetsAt: (error && typeof error.resetsAt === 'string') ? error.resetsAt : undefined
@@ -99,6 +111,14 @@
                 throw chatError(detail.code, detail.message, extra);
             }
 
+            // No credit, or a spending cap reached: waiting does not help.
+            if (status === 402 || (status === 429 && detail.reason === 'enforced_spend_limit_reached')) {
+                throw chatError('billing', detail.message, extra);
+            }
+            // An organization that takes no requests from browsers (Anthropic's, under zero data retention).
+            if (status === 401 && /^CORS requests are not allowed/i.test(detail.message)) {
+                throw chatError('cors', detail.message, extra);
+            }
             if (status === 401 || status === 403) {
                 throw chatError('key', detail.message, extra);
             }
@@ -193,71 +213,34 @@
 
     }
 
-    /**
-     * I read a stream of server-sent events into the answer. onChunk is
-     * called for every event, onText with every piece of text.
-     */
-    function readStream(response, onChunk, onText) {
+    // Chat Completions' chunks of a stream, read into the answer.
+    function chatReader() {
 
-        var reader  = response.body.getReader(),
-            decoder = new TextDecoder(),
-            buffer  = '',
-            collect = collector(),
+        var collect = collector(),
             finish  = null,
             usage   = null,
-            model   = null,
-            done    = false;
+            model   = null;
 
-        function handle(event) {
-
-            var data = event.split(/\r?\n/).filter(function(line) {
-                return line.indexOf('data:') === 0;
-            }).map(function(line) {
-                return line.slice(5).replace(/^ /, '');
-            }).join('\n');
-
-            if (data === '') { return; }
-            if (data === '[DONE]') { done = true; return; }
-
-            var chunk;
-            try { chunk = JSON.parse(data); } catch (e) { throw chatError('service', 'Unreadable answer: ' + data.slice(0, 200)); }
-
-            if (isObject(chunk.error) || chunk.object === 'error') {
-                throw chatError('service', detailOf(data).message);
-            }
-
-            onChunk();
-
-            if (typeof chunk.model === 'string') { model = chunk.model; }
-            if (isObject(chunk.usage)) { usage = chunk.usage; }
-
-            var choice = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
-            if (!isObject(choice)) { return; }
-
-            var piece = collect.add(isObject(choice.delta) ? choice.delta : {});
-            if (piece && onText) { onText(piece, collect.text); }
-            if (choice.finish_reason) { finish = choice.finish_reason; }
-
-        }
-
-        function pump() {
-            return reader.read().then(function(step) {
-                if (step.done) {
-                    buffer += decoder.decode();
-                    if (buffer.trim() !== '') { handle(buffer); }
-                    return;
+        return {
+            // I take one event's data and return the text it adds.
+            add: function(chunk) {
+                if (isObject(chunk.error) || chunk.object === 'error') {
+                    throw chatError('service', detailOf(JSON.stringify(chunk)).message);
                 }
-                buffer += decoder.decode(step.value, { stream: true });
-                var events = buffer.split(/\r?\n\r?\n/);
-                buffer = events.pop();
-                events.forEach(handle);
-                return done ? reader.cancel().catch(function() {}) : pump();
-            });
-        }
-
-        return pump().then(function() {
-            return { message: collect.message(), finishReason: finish, usage: usage, model: model };
-        });
+                if (typeof chunk.model === 'string') { model = chunk.model; }
+                if (isObject(chunk.usage)) { usage = chunk.usage; }
+                var choice = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
+                if (!isObject(choice)) { return ''; }
+                if (choice.finish_reason) { finish = choice.finish_reason; }
+                return collect.add(isObject(choice.delta) ? choice.delta : {});
+            },
+            get text() { return collect.text; },
+            // Chat Completions ends with [DONE], which readStream() sees itself.
+            done: false,
+            result: function() {
+                return { message: collect.message(), finishReason: finish, usage: usage, model: model };
+            }
+        };
 
     }
 
@@ -275,6 +258,92 @@
             usage:        isObject(completion.usage) ? completion.usage : null,
             model:        (typeof completion.model === 'string') ? completion.model : null
         };
+    }
+
+    // The request as Chat Completions takes it: what another format keeps on a message (its blocks) stays here.
+    function chatRequest(body) {
+        if (!Array.isArray(body.messages)) { return body; }
+        return Object.assign({}, body, {
+            messages: body.messages.map(function(message) {
+                if (!isObject(message) || message.blocks === undefined) { return message; }
+                var copy = Object.assign({}, message);
+                delete copy.blocks;
+                return copy;
+            })
+        });
+    }
+
+    /*
+     * A format: request(body, adapter) → the body to post (body.stream set),
+     * reader() → { add(chunk) → text, text, done, result() → answer } for the
+     * events of a stream, completion(json) → answer for one without.
+     */
+    formats.chat = {
+        request:    chatRequest,
+        reader:     chatReader,
+        completion: readCompletion
+    };
+
+    function format(adapter) {
+        var name = (adapter && typeof adapter.format === 'string') ? adapter.format : 'chat';
+        if (!formats[name]) { throw chatError('request', 'Unknown wire format ' + JSON.stringify(name)); }
+        return formats[name];
+    }
+
+    /**
+     * I read a stream of server-sent events into the answer, the format's
+     * reader taking each event's data. onChunk is called for every event,
+     * onText with every piece of text.
+     */
+    function readStream(response, wire, onChunk, onText) {
+
+        var reader  = response.body.getReader(),
+            decoder = new TextDecoder(),
+            buffer  = '',
+            read    = wire.reader(),
+            done    = false;
+
+        function handle(event) {
+
+            var data = event.split(/\r?\n/).filter(function(line) {
+                return line.indexOf('data:') === 0;
+            }).map(function(line) {
+                return line.slice(5).replace(/^ /, '');
+            }).join('\n');
+
+            if (data === '') { return; }
+            if (data === '[DONE]') { done = true; return; }
+
+            var chunk;
+            try { chunk = JSON.parse(data); } catch (e) { throw chatError('service', 'Unreadable answer: ' + data.slice(0, 200)); }
+            if (!isObject(chunk)) { onChunk(); return; }
+
+            var piece = read.add(chunk);
+            onChunk();
+            if (piece && onText) { onText(piece, read.text); }
+            if (read.done) { done = true; }
+
+        }
+
+        function pump() {
+            return reader.read().then(function(step) {
+                if (step.done) {
+                    buffer += decoder.decode();
+                    if (buffer.trim() !== '') { handle(buffer); }
+                    return;
+                }
+                buffer += decoder.decode(step.value, { stream: true });
+                var events = buffer.split(/\r?\n\r?\n/);
+                buffer = events.pop();
+                for (var i = 0; i < events.length && !done; i++) { handle(events[i]); }
+                return done ? reader.cancel().catch(function() {}) : pump();
+            });
+        }
+
+        return pump().then(function() {
+            return read.result();
+        });
+
     }
 
 
@@ -301,14 +370,15 @@
 
     function complete(adapter, body, options) {
 
-        var request = Object.assign({}, body, { stream: false });
+        var wire    = format(adapter),
+            request = wire.request(Object.assign({}, body, { stream: false }), adapter);
 
         return post(adapter, request, options.signal).then(function(response) {
             if (!response.ok) { return failed(response); }
             return Promise.resolve(response.text()).then(function(text) {
                 var completion;
                 try { completion = JSON.parse(text); } catch (e) { throw chatError('service', 'Unreadable answer: ' + String(text).slice(0, 200)); }
-                var answer = readCompletion(completion);
+                var answer = wire.completion(completion);
                 if (answer.message.content && options.onText) { options.onText(answer.message.content, answer.message.content); }
                 return answer;
             });
@@ -320,6 +390,8 @@
     }
 
     function stream(adapter, body, options) {
+
+        var wire = format(adapter);
 
         var controller = new AbortController(),
             timedOut   = false,
@@ -338,13 +410,13 @@
 
         arm();
 
-        return post(adapter, Object.assign({}, body, { stream: true }), controller.signal).then(function(response) {
+        return post(adapter, wire.request(Object.assign({}, body, { stream: true }), adapter), controller.signal).then(function(response) {
             if (!response.ok) { disarm(); return failed(response); }
             if (!response.body || typeof response.body.getReader !== 'function') {
                 disarm();
-                return Promise.resolve(response.text()).then(function(text) { return readCompletion(JSON.parse(text)); });
+                return Promise.resolve(response.text()).then(function(text) { return wire.completion(JSON.parse(text)); });
             }
-            return readStream(response, disarm, options.onText);
+            return readStream(response, wire, disarm, options.onText);
         }).then(function(answer) {
             disarm();
             if (outer) { outer.removeEventListener('abort', abort); }
@@ -367,10 +439,12 @@
 
     /**
      * I send a request for the assistant's next message and return a promise
-     * of { message: { role, content, tool_calls? }, finishReason, usage,
-     * model }. The answer is streamed unless the adapter says it cannot
-     * stream (adapter.streaming === false), which it learns when a stream
-     * sends nothing in time.
+     * of { message: { role, content, tool_calls?, blocks? }, finishReason,
+     * usage, model }. blocks is what a format keeps of the message to send it
+     * back as it came (Claude's content blocks, models/anthropic.js); other
+     * formats leave it out of their requests. The answer is streamed unless
+     * the adapter says it cannot stream (adapter.streaming === false), which
+     * it learns when a stream sends nothing in time.
      *
      * @param {Object} adapter
      * @param {Object} body the request: model, messages, tools, tool_choice, …
@@ -387,5 +461,6 @@
     models.chatError  = chatError;
     models.failure    = failed;
     models.retryAfter = retryAfter;
+    models.detailOf   = detailOf;
 
 })(window.FrameTrailConversationalUI);

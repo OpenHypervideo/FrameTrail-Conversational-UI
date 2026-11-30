@@ -29,7 +29,7 @@
         },
         "generator": {
             "$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/generator",
-            "description": "The software that made the changes, written as the W3C generator of every overlay and annotation the changeset adds or changes. The editor's chat panel: { \"type\": \"Software\", \"name\": \"FrameTrail-Conversational-UI\", \"model\": …, \"provider\": \"mistral\" }."
+            "description": "The software that made the changes, written as the W3C generator of every overlay and annotation the changeset adds or changes. The editor's chat panel: { \"type\": \"Software\", \"name\": \"FrameTrail-Conversational-UI\", \"model\": …, \"provider\": \"mistral\" or \"anthropic\" }."
         },
         "summary": {
             "description": "What it does, in a few words: the undo step's description in the editor. The names of its operations when not given.",

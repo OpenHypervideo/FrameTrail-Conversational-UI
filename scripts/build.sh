@@ -63,6 +63,7 @@ JS_FILES=(
 
     # Model access
     "models/chat.js"
+    "models/anthropic.js"
     "models/mistral.js"
     "models/relay.js"
 

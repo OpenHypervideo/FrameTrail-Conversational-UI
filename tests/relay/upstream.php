@@ -20,6 +20,19 @@
  *     html           502 with a proxy's HTML page
  *     anything else  400, an unknown model
  *
+ * And a stand-in for Anthropic's Messages API (POST /v1/messages), by the
+ * request's model:
+ *
+ *     claude-stream-ok   a message; streamed: Anthropic's events, the text in
+ *                        three pieces 300 ms apart
+ *     claude-echo        a message whose text tells what arrived: a hash of
+ *                        x-api-key and of the body, anthropic-version,
+ *                        anthropic-beta, Authorization, Origin, the
+ *                        X-FrameTrail-* headers, Accept
+ *     claude-overloaded  529 overloaded_error
+ *     claude-leak        400 whose message repeats the x-api-key it got
+ *     anything else      404, an unknown model
+ *
  * And a stand-in for a Whisper server's OpenAI-compatible transcription API
  * (POST /v1/audio/transcriptions, multipart), by the form's model:
  *
@@ -67,6 +80,11 @@ if ($path === "/v1/audio/transcriptions" && $_SERVER["REQUEST_METHOD"] === "POST
 
 if (preg_match('#^/v1/audio/transcriptions/([A-Za-z0-9_-]+)$#', $path, $match)) {
     upstreamJob($match[1], $_SERVER["REQUEST_METHOD"]);
+    return;
+}
+
+if ($path === "/v1/messages" && $_SERVER["REQUEST_METHOD"] === "POST") {
+    upstreamMessages();
     return;
 }
 
@@ -383,4 +401,104 @@ function upstreamTranscription() {
 
     }
 
+}
+
+
+// Anthropic's Messages API, by the request's model.
+function upstreamMessages() {
+
+    $raw     = file_get_contents("php://input");
+    $request = json_decode($raw, true);
+    $model   = (is_array($request) && isset($request["model"])) ? $request["model"] : "";
+    $stream  = is_array($request) && !empty($request["stream"]);
+
+    $header = function($name) {
+        $key = "HTTP_" . strtoupper(str_replace("-", "_", $name));
+        return isset($_SERVER[$key]) ? $_SERVER[$key] : null;
+    };
+    $error = function($status, $type, $message) {
+        upstreamError($status, array("type" => "error", "error" => array("type" => $type, "message" => $message), "request_id" => "req_1"));
+    };
+
+    switch ($model) {
+
+        case "claude-stream-ok":
+            if ($stream) {
+                upstreamMessageStream($model, array("Hel", "lo", " there"), 300000);
+            } else {
+                upstreamMessage($model, "Hello there");
+            }
+            return;
+
+        case "claude-echo":
+            $seen = json_encode(array(
+                "key"           => ($header("x-api-key") !== null) ? sha1($header("x-api-key")) : null,
+                "body"          => sha1($raw),
+                "version"       => $header("anthropic-version"),
+                "beta"          => $header("anthropic-beta"),
+                "authorization" => $header("authorization"),
+                "origin"        => $header("origin"),
+                "user"          => $header("x-frametrail-user"),
+                "instance"      => $header("x-frametrail-instance"),
+                "accept"        => $header("accept")
+            ));
+            if ($stream) {
+                upstreamMessageStream($model, array($seen), 0);
+            } else {
+                upstreamMessage($model, $seen);
+            }
+            return;
+
+        case "claude-overloaded":
+            $error(529, "overloaded_error", "Overloaded");
+            return;
+
+        case "claude-leak":
+            $error(400, "invalid_request_error", "Refused: " . (string)$header("x-api-key"));
+            return;
+
+    }
+
+    $error(404, "not_found_error", "model: " . $model);
+
+}
+
+function upstreamMessage($model, $text) {
+    header("Content-Type: application/json");
+    echo json_encode(array(
+        "id"            => "msg_1",
+        "type"          => "message",
+        "role"          => "assistant",
+        "model"         => $model,
+        "content"       => array(array("type" => "text", "text" => $text)),
+        "stop_reason"   => "end_turn",
+        "stop_sequence" => null,
+        "usage"         => array("input_tokens" => 3, "output_tokens" => 2, "server_tool_use" => new stdClass())
+    ));
+}
+
+function upstreamMessageStream($model, $pieces, $pause) {
+    ignore_user_abort(true);
+    while (ob_get_level() > 0) {
+        ob_end_flush();
+    }
+    header("Content-Type: text/event-stream");
+    header("Cache-Control: no-cache");
+    $event = function($data) {
+        echo "event: " . $data["type"] . "\ndata: " . json_encode($data) . "\n\n";
+        flush();
+    };
+    $event(array("type" => "message_start", "message" => array("id" => "msg_1", "type" => "message", "role" => "assistant", "model" => $model,
+        "content" => array(), "stop_reason" => null, "usage" => array("input_tokens" => 3, "output_tokens" => 1))));
+    $event(array("type" => "content_block_start", "index" => 0, "content_block" => array("type" => "text", "text" => "")));
+    foreach ($pieces as $piece) {
+        $event(array("type" => "content_block_delta", "index" => 0, "delta" => array("type" => "text_delta", "text" => $piece)));
+        if (connection_aborted()) {
+            return;
+        }
+        usleep($pause);
+    }
+    $event(array("type" => "content_block_stop", "index" => 0));
+    $event(array("type" => "message_delta", "delta" => array("stop_reason" => "end_turn", "stop_sequence" => null), "usage" => array("output_tokens" => 2)));
+    $event(array("type" => "message_stop"));
 }

@@ -10,7 +10,7 @@
  * (_server/extensionloader.php), with stand-ins for the FrameTrail functions
  * it uses, and checked against the loader's rules. The relay's and
  * transcription's parts are checked one by one, then over HTTP: PHP's
- * built-in server runs a stand-in for Mistral's API and a Whisper server
+ * built-in server runs a stand-in for Mistral's and Anthropic's APIs and a Whisper server
  * (tests/relay/upstream.php) and a stand-in for FrameTrail's routers
  * (tests/relay/harness.php), and the answers are read as the browser reads
  * them. Stand-ins for ffmpeg are small shell scripts; where ffmpeg itself is
@@ -297,7 +297,7 @@ if (isset($actions["conversationalUiStatus"]) && is_callable($actions["conversat
         is_string($version) && ($built ? ($version !== "" && strpos($version, "__") === false) : $version === "dev"),
         var_export($version, true));
 
-    // How the chat panel may reach Mistral, for the secrets given.
+    // How the chat panel may reach the model, for the secrets given.
     $capabilities = function($secrets) use ($actions, $context) {
         $GLOBALS["secrets"] = $secrets;
         $answer = call_user_func($actions["conversationalUiStatus"], $context);
@@ -318,19 +318,25 @@ if (isset($actions["conversationalUiStatus"]) && is_callable($actions["conversat
     $expect("an empty key is no key", array("apiKey" => "  "), array("relay" => false, "ownKey" => false));
 
     $expect("the relay with a key: the default model, no limit", array("apiKey" => "sk-1"),
-        $curl ? array("relay" => true, "ownKey" => false, "models" => array("ministral-14b-latest"), "defaultModel" => "ministral-14b-latest", "requestsPerDay" => null)
+        $curl ? array("relay" => true, "ownKey" => false, "provider" => "mistral", "models" => array("ministral-14b-latest"), "defaultModel" => "ministral-14b-latest", "requestsPerDay" => null)
               : array("relay" => false, "ownKey" => false, "problem" => "curl"));
 
     if ($curl) {
         $expect("models listed once, the default among them, the limit a whole number",
             array("apiKey" => "sk-1", "allowOwnKey" => true, "allowedModels" => array("a", " b ", "a", "", 3), "defaultModel" => "b", "requestsPerDay" => 10.7),
-            array("relay" => true, "ownKey" => true, "models" => array("a", "b"), "defaultModel" => "b", "requestsPerDay" => 10));
+            array("relay" => true, "ownKey" => true, "provider" => "mistral", "models" => array("a", "b"), "defaultModel" => "b", "requestsPerDay" => 10));
         $expect("a default model that is not allowed gives way to the first allowed one",
             array("apiKey" => "sk-1", "allowedModels" => array("a", "b"), "defaultModel" => "c"),
-            array("relay" => true, "ownKey" => false, "models" => array("a", "b"), "defaultModel" => "a", "requestsPerDay" => null));
+            array("relay" => true, "ownKey" => false, "provider" => "mistral", "models" => array("a", "b"), "defaultModel" => "a", "requestsPerDay" => null));
         $expect("a default model alone is the one allowed",
             array("apiKey" => "sk-1", "defaultModel" => "codestral-latest", "requestsPerDay" => 0),
-            array("relay" => true, "ownKey" => false, "models" => array("codestral-latest"), "defaultModel" => "codestral-latest", "requestsPerDay" => null));
+            array("relay" => true, "ownKey" => false, "provider" => "mistral", "models" => array("codestral-latest"), "defaultModel" => "codestral-latest", "requestsPerDay" => null));
+        $expect("Anthropic: the relay speaks Claude's API, its default model", array("apiKey" => "sk-ant-1", "provider" => "anthropic"),
+            array("relay" => true, "ownKey" => false, "provider" => "anthropic", "models" => array("claude-opus-5-5"), "defaultModel" => "claude-opus-5-5", "requestsPerDay" => null));
+        $expect("the provider in any case, with spaces around it", array("apiKey" => "sk-ant-1", "provider" => " Anthropic ", "allowedModels" => array("claude-sonnet-5-5")),
+            array("relay" => true, "ownKey" => false, "provider" => "anthropic", "models" => array("claude-sonnet-5-5"), "defaultModel" => "claude-sonnet-5-5", "requestsPerDay" => null));
+        $expect("a provider that is neither is a problem", array("apiKey" => "sk-1", "provider" => "openai"),
+            array("relay" => false, "ownKey" => false, "problem" => "provider"));
         $expect("a baseUrl that is not http(s) is a problem", array("apiKey" => "sk-1", "baseUrl" => "ftp://example.org/v1"),
             array("relay" => false, "ownKey" => false, "problem" => "baseUrl"));
         $expect("a baseUrl with credentials in it is a problem", array("apiKey" => "sk-1", "baseUrl" => "https://user:secret@example.org/v1"),
@@ -347,7 +353,14 @@ if (isset($actions["conversationalUiStatus"]) && is_callable($actions["conversat
     $GLOBALS["secrets"] = array();
     $config = ftConversationalUiConfig();
     check("config: defaults", $config["baseUrl"] === "https://api.mistral.ai/v1" && $config["timeout"] === 300 && $config["apiKey"] === null
-        && $config["instance"] === null && $config["requestsPerDay"] === null && $config["allowOwnKey"] === false && $config["transcription"] === null, json_encode($config));
+        && $config["instance"] === null && $config["requestsPerDay"] === null && $config["allowOwnKey"] === false && $config["transcription"] === null
+        && $config["provider"] === "mistral" && $config["providerValid"] === true, json_encode($config));
+    $GLOBALS["secrets"] = array("provider" => "anthropic");
+    $config = ftConversationalUiConfig();
+    check("config: Anthropic's defaults", $config["baseUrl"] === "https://api.anthropic.com/v1" && $config["provider"] === "anthropic"
+        && $config["allowedModels"] === array("claude-opus-5-5") && $config["defaultModel"] === "claude-opus-5-5", json_encode($config));
+    $GLOBALS["secrets"] = array("provider" => "anthropic", "baseUrl" => "https://gateway.example.org/v1");
+    check("config: a gateway for Anthropic keeps its baseUrl", ftConversationalUiConfig()["baseUrl"] === "https://gateway.example.org/v1");
     unset($GLOBALS["secrets"]);
 
     // Transcription's block.
@@ -428,6 +441,28 @@ $headers = ftConversationalUiRelayHeaders(array("apiKey" => "sk-1\r\nX-Evil: 1",
 check("headers: line breaks in values cannot add headers",
     count(preg_grep('/^X-Evil/', $headers)) === 0 && count(preg_grep('/[\r\n]/', $headers)) === 0, json_encode($headers));
 
+$anthropic = array("provider" => "anthropic", "apiKey" => "sk-ant-1", "baseUrl" => "https://api.anthropic.com/v1", "instance" => null);
+$headers = ftConversationalUiRelayHeaders($anthropic, $user, true, "server-side-fallback-2026-07-01");
+check("headers to Anthropic: the key as x-api-key, the API version, the beta features, the types, nothing about the user",
+    $headers === array("x-api-key: sk-ant-1", "anthropic-version: 2026-10-21", "anthropic-beta: server-side-fallback-2026-07-01",
+        "Content-Type: application/json", "Accept: text/event-stream", "Expect:"), json_encode($headers));
+$headers = ftConversationalUiRelayHeaders($anthropic, $user, false);
+check("headers to Anthropic without beta features: no anthropic-beta, no bearer token",
+    count(preg_grep('/^(anthropic-beta|Authorization):/i', $headers)) === 0 && in_array("Accept: application/json", $headers, true), json_encode($headers));
+foreach (array("Server-Side-Fallback", "a,,b", "a, b", "a\r\nX-Evil: 1", str_repeat("a", 257)) as $beta) {
+    $headers = ftConversationalUiRelayHeaders($anthropic, $user, true, $beta);
+    check("headers to Anthropic: beta features that are not a list of names are left out (" . json_encode(substr($beta, 0, 20)) . ")",
+        count(preg_grep('/^(anthropic-beta|X-Evil)/i', $headers)) === 0, json_encode($headers));
+}
+check("headers: beta features of a request to Mistral are not passed on",
+    count(preg_grep('/^anthropic-beta/i', ftConversationalUiRelayHeaders(array("apiKey" => "sk-1", "baseUrl" => "https://api.mistral.ai/v1", "instance" => null), $user, true, "x"))) === 0);
+$headers = ftConversationalUiRelayHeaders(array_merge($anthropic, array("baseUrl" => "https://gateway.example.org/v1", "instance" => "project-7")), $user, true);
+check("headers to a gateway for Anthropic: who is asking and from where",
+    in_array("X-FrameTrail-User: 7", $headers, true) && in_array("X-FrameTrail-Instance: project-7", $headers, true), json_encode($headers));
+check("a provider's own API: Mistral's and Anthropic's hosts, not another",
+    ftConversationalUiRelayIsProvider("https://api.mistral.ai/v1") && ftConversationalUiRelayIsProvider("https://API.anthropic.com/v1")
+    && !ftConversationalUiRelayIsProvider("https://api.anthropic.com.example.org/v1") && !ftConversationalUiRelayIsProvider("not a url"));
+
 $_SERVER["HTTPS"] = "on";
 $_SERVER["HTTP_HOST"] = "example.org";
 $_SERVER["SCRIPT_NAME"] = "/frametrail/_server/extension.php";
@@ -496,6 +531,7 @@ $streamBody   = '{"model":"ministral-8b-latest","stream":true,"messages":[{"role
 
 $refusal("no key: not set up (before anything else)", $admit(array(), null, $streamBody, true), 503, "notConfigured");
 $refusal("an invalid baseUrl: not set up", $admit(array("apiKey" => "sk-1", "baseUrl" => "javascript:x"), $tester, $streamBody, true), 503, "notConfigured");
+$refusal("a provider it does not know: not set up", $admit(array("apiKey" => "sk-1", "provider" => "openai"), $tester, $streamBody, true), 503, "notConfigured");
 $refusal("signed out: login, 401", $admit($relaySecrets, null, $streamBody, true), 401, "login");
 $refusal("an inactive account: notAllowed, 403", $admit($relaySecrets, "inactive", $streamBody, true), 403, "notAllowed");
 $refusal("a personal API token: notAllowed, 403", $admit($relaySecrets, $tester, $streamBody, true, true), 403, "notAllowed", "token");
@@ -964,7 +1000,7 @@ $relay       = startServer(__DIR__ . "/relay/harness.php",
           "RELAY_TICK" => "0.5", "RELAY_FFMPEG" => ($realFfmpeg !== null) ? $realFfmpeg : ""),
     array("output_buffering=4096"));
 
-check("the stand-in for Mistral's API runs", $upstream !== null);
+check("the stand-in for Mistral's and Anthropic's APIs runs", $upstream !== null);
 check("the stand-in for FrameTrail's routers runs", $relay !== null);
 
 if ($upstream === null || $relay === null) {
@@ -1084,6 +1120,76 @@ $a = $send("long", array(), null, 0.5);
 usleep(1500000);
 $sent = (int)@file_get_contents($upstreamLog);
 check("route: when the panel stops reading, the request to the service ends too", $sent > 0 && $sent < 20, "the service sent " . $sent . " of 20 pieces");
+
+// Anthropic: the same relay, to Claude's Messages API.
+$claudeKey     = "sk-ant-test-" . bin2hex(random_bytes(12));
+$claudeSecrets = array("provider" => "anthropic", "apiKey" => $claudeKey, "baseUrl" => "http://127.0.0.1:" . $upstream["port"] . "/v1",
+    "allowedModels" => array("claude-stream-ok", "claude-echo", "claude-overloaded", "claude-leak", "claude-gone"), "instance" => "test-instance");
+
+$claudeBody = function($model, $stream) {
+    return json_encode(array("model" => $model, "max_tokens" => 64, "stream" => $stream,
+        "messages" => array(array("role" => "user", "content" => array(array("type" => "text", "text" => "Hi"))))));
+};
+$claudeSend = function($model, $more = array()) use (&$answers, $scene, $route, $claudeSecrets, $json, $claudeBody) {
+    $answer = request($route, array_merge($scene($claudeSecrets, $more), $json), $claudeBody($model, true));
+    $answers[] = $answer;
+    return $answer;
+};
+$claudeChat = function($model, $fields = array()) use (&$answers, $scene, $action, $claudeSecrets, $claudeBody) {
+    $answer = request($action, $scene($claudeSecrets),
+        http_build_query(array_merge(array("a" => "conversationalUiChat", "request" => $claudeBody($model, false)), $fields)));
+    $answers[] = $answer;
+    $answer["json"] = json_decode($answer["body"], true);
+    return $answer;
+};
+// The text of a stream of Anthropic's events.
+$claudeText = function($body) {
+    $text = "";
+    foreach (explode("\n", $body) as $line) {
+        if (strpos($line, "data: ") === 0) {
+            $event = json_decode(substr($line, 6), true);
+            if (isset($event["delta"]["text"])) {
+                $text .= $event["delta"]["text"];
+            }
+        }
+    }
+    return $text;
+};
+
+$direct = request("http://127.0.0.1:" . $upstream["port"] . "/v1/messages", $json, $claudeBody("claude-stream-ok", true));
+$a = $claudeSend("claude-stream-ok");
+check("Anthropic, route: a stream of Claude's events, its bytes the service's",
+    $a["status"] === 200 && strpos($a["headers"]["content-type"], "text/event-stream") === 0 && $a["body"] === $direct["body"]
+    && strpos($a["body"], "event: message_stop") !== false && $claudeText($a["body"]) === "Hello there", $a["raw"] . $a["body"]);
+check("Anthropic, route: the stream arrives piece by piece", count($a["times"]) >= 3 && end($a["times"]) - $a["times"][0] > 0.4, json_encode($a["times"]));
+
+$a = $claudeSend("claude-echo", array("Anthropic-Beta: server-side-fallback-2026-07-01", "Origin: https://example.org"));
+$seen = json_decode($claudeText($a["body"]), true);
+check("Anthropic, route: the service gets the key as x-api-key, the API version, the request's bytes and its beta features",
+    is_array($seen) && $seen["key"] === sha1($claudeKey) && $seen["version"] === "2026-10-21" && $seen["body"] === sha1($claudeBody("claude-echo", true))
+    && $seen["beta"] === "server-side-fallback-2026-07-01" && $seen["authorization"] === null && $seen["accept"] === "text/event-stream", $a["body"]);
+check("Anthropic, route: the browser's Origin does not go on (the relay's request is its own)", is_array($seen) && $seen["origin"] === null, $a["body"]);
+check("Anthropic, route: a gateway gets who is asking and from where", is_array($seen) && $seen["user"] === "7" && $seen["instance"] === "test-instance", $a["body"]);
+$a = $claudeSend("claude-echo", array("Anthropic-Beta: Not A List"));
+$seen = json_decode($claudeText($a["body"]), true);
+check("Anthropic, route: beta features that are not a list of names do not go on", is_array($seen) && $seen["beta"] === null, $a["body"]);
+
+$a = $claudeChat("claude-echo", array("beta" => "server-side-fallback-2026-07-01"));
+$seen = json_decode($a["json"]["response"]["content"][0]["text"], true);
+check("Anthropic, action: the beta features from the field",
+    $a["json"]["status"] === "success" && is_array($seen) && $seen["beta"] === "server-side-fallback-2026-07-01" && $seen["accept"] === "application/json", $a["body"]);
+$a = $claudeChat("claude-stream-ok");
+check("Anthropic, action: success with the message as it came ({} stays {})",
+    $a["json"]["status"] === "success" && $a["json"]["response"]["content"][0]["text"] === "Hello there"
+    && strpos($a["body"], '"server_tool_use": {}') !== false, $a["body"]);
+
+$a = $claudeSend("claude-overloaded");
+check("Anthropic, route: overloaded: its 529 and body", $a["status"] === 529 && json_decode($a["body"], true)["error"]["type"] === "overloaded_error", $a["raw"] . $a["body"]);
+$a = $claudeSend("claude-gone");
+check("Anthropic, route: a model the service does not have: its 404 and words", $a["status"] === 404 && json_decode($a["body"], true)["error"]["message"] === "model: claude-gone", $a["body"]);
+$leak = $claudeSend("claude-leak");
+check("Anthropic, route: the key is taken out of an error the service repeats it in",
+    $leak["status"] === 400 && strpos($leak["body"], "[key]") !== false && strpos($leak["body"], $claudeKey) === false, $leak["body"]);
 
 /* ---------------------------------------------------------------------- */
 /*  Transcription over HTTP                                               */
@@ -1309,7 +1415,8 @@ if ($realFfmpeg !== null && $realFfprobe !== null) {
 $leak = $send("leak");
 check("route: the key is taken out of an error the service repeats it in", $leak["status"] === 400 && strpos($leak["body"], "[key]") !== false, $leak["body"]);
 $everything = implode("\n", array_map(function($answer) { return $answer["raw"] . $answer["body"]; }, $answers));
-check("the keys appear in no answer, header or body (" . count($answers) . " answers)", strpos($everything, $key) === false && strpos($everything, $speechKey) === false && strlen($everything) > 1000);
+check("the keys appear in no answer, header or body (" . count($answers) . " answers)", strpos($everything, $key) === false && strpos($everything, $speechKey) === false
+    && strpos($everything, $claudeKey) === false && strlen($everything) > 1000);
 
 
 finish();

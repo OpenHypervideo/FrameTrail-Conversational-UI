@@ -1468,6 +1468,335 @@ describe('models.chat', () => {
 
 
 /* ---------------------------------------------------------------------- */
+/*  Claude's Messages API                                                 */
+/* ---------------------------------------------------------------------- */
+
+// Claude's answer: a message of content blocks.
+function claudeMessage(content, stop = 'end_turn', usage = { input_tokens: 10, output_tokens: 5 }) {
+    return { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content, stop_reason: stop, stop_sequence: null, usage };
+}
+
+// The events Claude streams for a message, its blocks in deltas.
+function claudeEvents(message) {
+    const events = [{ type: 'message_start', message: Object.assign({}, message, { content: [], stop_reason: null, usage: { input_tokens: message.usage.input_tokens, output_tokens: 1 } }) }];
+    message.content.forEach((block, index) => {
+        const delta = (d) => events.push({ type: 'content_block_delta', index, delta: d });
+        if (block.type === 'text') {
+            events.push({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } });
+            delta({ type: 'text_delta', text: block.text });
+        } else if (block.type === 'thinking') {
+            events.push({ type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '', signature: '' } });
+            if (block.thinking) { delta({ type: 'thinking_delta', thinking: block.thinking }); }
+            delta({ type: 'signature_delta', signature: block.signature });
+        } else if (block.type === 'tool_use') {
+            events.push({ type: 'content_block_start', index, content_block: { type: 'tool_use', id: block.id, name: block.name, input: {} } });
+            const input = JSON.stringify(block.input);
+            if (input !== '{}') { delta({ type: 'input_json_delta', partial_json: input }); }
+        } else {
+            events.push({ type: 'content_block_start', index, content_block: block });
+        }
+        events.push({ type: 'content_block_stop', index });
+    });
+    events.push({ type: 'message_delta', delta: { stop_reason: message.stop_reason, stop_sequence: null }, usage: { output_tokens: message.usage.output_tokens } });
+    events.push({ type: 'message_stop' });
+    return events;
+}
+
+// A stream of Claude's server-sent events (event: and data: lines), cut into pieces of a given size.
+const claudeStream = (events, size = 1000) => sse(events.map((event) => [event.type, event]), size);
+
+describe('models.anthropic (Claude\'s Messages API)', () => {
+
+    const format = () => environment().ns.models.formats.anthropic;
+
+    const LIST  = { type: 'function', function: { name: 'list_items', description: 'List the items.', parameters: { type: 'object', properties: { kind: { type: 'string' } } } } };
+    const THINK = { type: 'thinking', thinking: '', signature: 'c2lnbmF0dXJl' };
+
+    test('turns a conversation into a Messages request: system, tools, the results of a round in one message, the text after them', () => {
+        const wire = format().request({
+            model: 'claude-opus-5-5', stream: true, tools: [LIST], tool_choice: 'auto', parallel_tool_calls: true, prompt_cache_key: 'ftcui-1',
+            messages: [
+                { role: 'system', content: 'You edit hypervideos.' },
+                { role: 'user', content: 'How many chapters and overlays?' },
+                { role: 'assistant', content: 'Let me look.', tool_calls: [call('toolu_1', 'list_items', { kind: 'chapters' }), call('toolu_2', 'list_items', { kind: 'overlays' })] },
+                { role: 'tool', tool_call_id: 'toolu_1', name: 'list_items', content: '{"total":3}' },
+                { role: 'tool', tool_call_id: 'toolu_2', name: 'list_items', content: '{"total":1}' },
+                { role: 'user', content: '[Automatic check of your changes]\n- none' },
+                { role: 'assistant', content: '' },
+                { role: 'user', content: 'And now?' }
+            ]
+        });
+        assert.deepStrictEqual(json(wire), {
+            model: 'claude-opus-5-5',
+            system: 'You edit hypervideos.',
+            messages: [
+                { role: 'user', content: [{ type: 'text', text: 'How many chapters and overlays?' }] },
+                { role: 'assistant', content: [
+                    { type: 'text', text: 'Let me look.' },
+                    { type: 'tool_use', id: 'toolu_1', name: 'list_items', input: { kind: 'chapters' } },
+                    { type: 'tool_use', id: 'toolu_2', name: 'list_items', input: { kind: 'overlays' } }
+                ] },
+                { role: 'user', content: [
+                    { type: 'tool_result', tool_use_id: 'toolu_1', content: '{"total":3}' },
+                    { type: 'tool_result', tool_use_id: 'toolu_2', content: '{"total":1}' },
+                    { type: 'text', text: '[Automatic check of your changes]\n- none' },
+                    { type: 'text', text: 'And now?' }
+                ] }
+            ],
+            tools: [{ name: 'list_items', description: 'List the items.', input_schema: { type: 'object', properties: { kind: { type: 'string' } } } }],
+            tool_choice: { type: 'auto' },
+            max_tokens: 64000,
+            cache_control: { type: 'ephemeral' },
+            fallbacks: 'default',
+            stream: true
+        });
+        assert.deepEqual(json(environment().ns.models.anthropicBetas(wire)), ['server-side-fallback-2026-07-01']);
+    });
+
+    test('max_tokens, tool_choice, fallback and effort follow the request and the model', () => {
+        const request = (body, adapter) => json(format().request(Object.assign({ model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'Hi' }], stream: false }, body), adapter));
+        assert.equal(request({}).max_tokens, 16000, 'less without streaming');
+        assert.equal(request({ max_tokens: 3 }).max_tokens, 3, 'the request\'s own');
+        assert.equal(request({ stream: true }, { maxOutput: { 'claude-opus-5-5': 32000 } }).max_tokens, 32000, 'at most what the model allows');
+        assert.equal(request({ tools: [LIST], tool_choice: 'none' }).tool_choice.type, 'none');
+        assert.equal(request({ tool_choice: 'none' }).tool_choice, undefined, 'no tools, no choice');
+        assert.deepEqual(request({ reasoning_effort: 'low' }).output_config, { effort: 'low' });
+        for (const model of ['claude-fable-5-2', 'claude-opus-5', 'claude-sonnet-5-5']) {
+            assert.equal(request({ model }).fallbacks, 'default', model);
+        }
+        for (const model of ['claude-haiku-5-5', 'claude-sonnet-5', 'claude-opus-4-8']) {
+            const wire = request({ model });
+            assert.equal(wire.fallbacks, undefined, model);
+            assert.deepEqual(json(environment().ns.models.anthropicBetas(wire)), [], model);
+        }
+        for (const field of ['temperature', 'top_p', 'top_k', 'parallel_tool_calls', 'prompt_cache_key']) {
+            assert.ok(!(field in request({ temperature: 0.2, top_p: 1, parallel_tool_calls: true, prompt_cache_key: 'x' })), field);
+        }
+    });
+
+    test('a message\'s own blocks go back as they came, thinking and its signature included; what a declining model left before a fallback does not', () => {
+        const blocks = [
+            { type: 'thinking', thinking: 'declined', signature: 'old' },
+            { type: 'text', text: 'Part of it' },
+            { type: 'tool_use', id: 'toolu_old', name: 'list_items', input: {} },
+            { type: 'fallback', from: { model: 'claude-opus-5-5' }, to: { model: 'claude-opus-4-8' }, trigger: { type: 'refusal', category: null } },
+            THINK,
+            { type: 'text', text: ', and the rest.' },
+            { type: 'tool_use', id: 'toolu_new', name: 'list_items', input: { kind: 'chapters' } }
+        ];
+        const wire = json(format().request({ model: 'claude-opus-5-5', messages: [
+            { role: 'user', content: 'Hi' },
+            { role: 'assistant', content: 'ignored', tool_calls: [call('toolu_new', 'list_items', { kind: 'chapters' })], blocks: blocks.slice(4) },
+            { role: 'tool', tool_call_id: 'toolu_new', content: '{}' },
+            { role: 'assistant', content: 'Part of it, and the rest.', blocks },
+            { role: 'user', content: 'Thanks' }
+        ] }));
+        assert.deepStrictEqual(wire.messages[1].content, json(blocks.slice(4)), 'as they came');
+        assert.deepStrictEqual(wire.messages[3].content, json([blocks[1], blocks[3], blocks[4], blocks[5], blocks[6]]), 'less the declining model\'s thinking and calls');
+    });
+
+    const EVENTS = [
+        { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [], usage: { input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 25, output_tokens: 1 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'A chapter at 7:30.' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'c2ln' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'bmF0dXJl' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'ping' },
+        { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Hel' } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'lo ✓' } },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'toolu_a', name: 'add_chapter', input: {} } },
+        { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"start":' } },
+        { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '12,"title":"Twelve"}' } },
+        { type: 'content_block_stop', index: 2 },
+        { type: 'content_block_start', index: 3, content_block: { type: 'tool_use', id: 'toolu_b', name: 'list_items', input: {} } },
+        { type: 'content_block_stop', index: 3 },
+        { type: 'content_block_start', index: 4, content_block: { type: 'future_block', data: 'kept' } },
+        { type: 'content_block_stop', index: 4 },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 20 } },
+        { type: 'message_stop' }
+    ];
+
+    const READ = {
+        role: 'assistant',
+        content: 'Hello ✓',
+        tool_calls: [
+            { id: 'toolu_a', type: 'function', function: { name: 'add_chapter', arguments: '{"start":12,"title":"Twelve"}' } },
+            { id: 'toolu_b', type: 'function', function: { name: 'list_items', arguments: '{}' } }
+        ],
+        blocks: [
+            { type: 'thinking', thinking: 'A chapter at 7:30.', signature: 'c2lnbmF0dXJl' },
+            { type: 'text', text: 'Hello ✓' },
+            { type: 'tool_use', id: 'toolu_a', name: 'add_chapter', input: { start: 12, title: 'Twelve' } },
+            { type: 'tool_use', id: 'toolu_b', name: 'list_items', input: {} },
+            { type: 'future_block', data: 'kept' }
+        ]
+    };
+
+    test('reads a stream cut anywhere: text, thinking with its signature, tool input in pieces, blocks it does not know', async () => {
+        const { ns } = environment();
+        for (const size of [1, 2, 3, 7, 64, 100000]) {
+            const pieces = [],
+                  bodies = [],
+                  adapter = { format: 'anthropic', post: (body) => { bodies.push(body); return Promise.resolve(claudeStream(EVENTS, size)); } },
+                  result = json(await ns.models.chat(adapter, { model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'Hi' }] }, { onText: (piece) => pieces.push(piece) }));
+            assert.deepStrictEqual(result.message, READ, 'pieces of ' + size);
+            assert.equal(result.finishReason, 'tool_use');
+            assert.equal(result.usage.prompt_tokens, 175, 'input, cache read and cache write');
+            assert.equal(result.usage.completion_tokens, 20);
+            assert.equal(pieces.join(''), 'Hello ✓');
+            assert.equal(bodies[0].stream, true);
+            assert.equal(bodies[0].max_tokens, 64000);
+        }
+    });
+
+    test('reads an answer without streaming the same way', async () => {
+        const { ns } = environment(),
+              texts  = [],
+              message = claudeMessage(READ.blocks, 'tool_use', { input_tokens: 7, output_tokens: 3 }),
+              result = json(await ns.models.chat({ format: 'anthropic', streaming: false, post: () => Promise.resolve(answer(200, message)) },
+                  { model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'Hi' }] }, { onText: (piece) => texts.push(piece) }));
+        assert.deepStrictEqual(result.message, READ);
+        assert.deepEqual([result.usage.prompt_tokens, result.usage.completion_tokens, result.model], [7, 3, 'claude-opus-5-5']);
+        assert.deepEqual(texts, ['Hello ✓']);
+        const after = json(await ns.models.chat({ format: 'anthropic', streaming: false, post: () => Promise.resolve(answer(200, Object.assign(claudeMessage([
+            { type: 'fallback', from: { model: 'claude-opus-5-5' }, to: { model: 'claude-opus-4-8' }, trigger: { type: 'refusal', category: 'cyber' } },
+            { type: 'text', text: 'Here.' }
+        ])))) }, { model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'Hi' }] }));
+        assert.deepEqual([after.message.content, after.model], ['Here.', 'claude-opus-4-8'], 'after a fallback: the model that answered');
+    });
+
+    test('a refusal, a stream that breaks off, an error event, an answer cut off in a tool call: chat errors', async () => {
+        const { ns } = environment();
+        const fails = async (response, streaming = true) => {
+            try {
+                await ns.models.chat({ format: 'anthropic', streaming: streaming ? undefined : false, post: () => Promise.resolve(response) }, { model: 'claude-opus-5-5', messages: [] });
+            } catch (e) {
+                return { code: e.code, message: e.message, status: e.status, category: e.category };
+            }
+            assert.fail('no error');
+        };
+        const refusal = Object.assign(claudeMessage([], 'refusal'), { stop_details: { type: 'refusal', category: 'cyber', explanation: 'This request was declined.' } });
+        assert.deepEqual(await fails(answer(200, refusal), false), { code: 'refused', message: 'This request was declined.', status: undefined, category: 'cyber' });
+        const refused = claudeEvents(claudeMessage([{ type: 'text', text: 'Partial' }], 'refusal'));
+        refused.splice(-2, 1, { type: 'message_delta', delta: { stop_reason: 'refusal', stop_details: { type: 'refusal', category: null, explanation: null } }, usage: { output_tokens: 2 } });
+        assert.equal((await fails(claudeStream(refused))).code, 'refused', 'streamed: partial output is not kept');
+        const events = claudeEvents(claudeMessage([{ type: 'text', text: 'Hello' }]));
+        assert.deepEqual(await fails(claudeStream(events.slice(0, 3).concat([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]))),
+            { code: 'service', message: 'Overloaded', status: 529, category: undefined });
+        assert.equal((await fails(claudeStream(events.slice(0, 3).concat([{ type: 'error', error: { type: 'rate_limit_error', message: 'Slow down' } }])))).code, 'rateLimit');
+        assert.deepEqual(await fails(sse([[null, { error: { message: 'The answer broke off.' } }]])), { code: 'service', message: 'The answer broke off.', status: undefined, category: undefined }, 'the relay\'s break-off');
+        assert.equal((await fails(claudeStream(events.slice(0, -1)))).message, 'The answer broke off', 'no message_stop');
+        const cut = [
+            events[0],
+            { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_c', name: 'add_chapter', input: {} } },
+            { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"start":12,"tit' } },
+            { type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 64000 } },
+            { type: 'message_stop' }
+        ];
+        assert.equal((await fails(claudeStream(cut))).code, 'request');
+    });
+
+    test('puts Anthropic\'s failures into codes: key, browsers refused, billing, rate limit (with Retry-After), spending cap, model, overloaded', async () => {
+        const { ns } = environment();
+        const error = (type, message, details) => ({ type: 'error', error: Object.assign({ type, message }, details ? { details } : {}), request_id: 'req_1' });
+        const failure = async (response) => {
+            try {
+                await ns.models.chat({ format: 'anthropic', streaming: false, post: () => Promise.resolve(response) }, { model: 'claude-opus-5-5', messages: [] });
+            } catch (e) {
+                return { code: e.code, message: e.message, retryAfter: e.retryAfter, status: e.status };
+            }
+            assert.fail('no error');
+        };
+        assert.equal((await failure(answer(401, error('authentication_error', 'invalid x-api-key')))).code, 'key');
+        assert.equal((await failure(answer(401, error('authentication_error', 'CORS requests are not allowed for this Organization because of its settings.')))).code, 'cors');
+        assert.equal((await failure(answer(403, error('permission_error', 'Not allowed')))).code, 'key');
+        assert.equal((await failure(answer(402, error('billing_error', 'Your credit balance is too low.')))).code, 'billing');
+        assert.deepEqual(await failure(answer(429, error('rate_limit_error', 'Too many requests'), { 'retry-after': '7' })),
+            { code: 'rateLimit', message: 'Too many requests', retryAfter: 7, status: 429 });
+        assert.equal((await failure(answer(429, error('rate_limit_error', 'You have reached your spend limit.', { error_code: 'enforced_spend_limit_reached' })))).code, 'billing');
+        assert.equal((await failure(answer(404, error('not_found_error', 'model: claude-huge')))).code, 'model');
+        assert.deepEqual(await failure(answer(529, error('overloaded_error', 'Overloaded'))), { code: 'service', message: 'Overloaded', retryAfter: undefined, status: 529 });
+        const workspace = await failure(answer(400, error('invalid_request_error', 'This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header.')));
+        assert.deepEqual([workspace.code, workspace.status], ['request', 400]);
+        const labels = ns.labels.en;
+        assert.equal(ns.ui.errorText(labels, Object.assign(new Error('invalid x-api-key'), { code: 'key' }), 'claude-opus-5-5', 'en', 'anthropic'),
+            'Claude did not accept the API key. Check it in the settings.');
+        assert.equal(ns.ui.errorText(labels, Object.assign(new Error('x'), { code: 'rateLimit' }), 'm', 'en', 'anthropic'),
+            labels.ConversationalUiErrorRateLimit.replace('{provider}', 'Claude'), 'no word of Mistral\'s free plan');
+        assert.ok(ns.ui.errorText(labels, Object.assign(new Error('x'), { code: 'rateLimit' }), 'm', 'en').endsWith(labels.ConversationalUiMistralFreePlan));
+    });
+
+    test('the direct adapter: Anthropic\'s endpoint, its headers for browsers, the models page by page, the test', async () => {
+        const seen = [],
+              pages = [
+                  { data: [{ type: 'model', id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', max_input_tokens: 1000000, max_tokens: 128000 }], has_more: true, last_id: 'claude-opus-5-5' },
+                  { data: [{ type: 'model', id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5', max_input_tokens: 200000, max_tokens: 64000 }, { id: 42 }], has_more: false }
+              ],
+              { context } = load({ fetch: (url, init) => {
+                  seen.push({ url, init });
+                  if (/\/v1\/models/.test(url)) { return Promise.resolve(Object.assign(answer(200, pages.shift()), { json() { return this.text().then(JSON.parse); } })); }
+                  return Promise.resolve(answer(200, claudeMessage([{ type: 'text', text: 'OK' }], 'max_tokens')));
+              } }),
+              ns = context.FrameTrailConversationalUI,
+              adapter = ns.models.anthropic({ key: ' sk-ant-1 ' });
+        assert.deepEqual([adapter.id, adapter.provider, adapter.format], ['anthropic', 'anthropic', 'anthropic']);
+        assert.deepStrictEqual(json(await adapter.listModels()), [
+            { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', maxContext: 1000000, maxOutput: 128000 },
+            { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', maxContext: 200000, maxOutput: 64000 }
+        ]);
+        assert.deepEqual(seen.map((s) => s.url), ['https://api.anthropic.com/v1/models?limit=1000', 'https://api.anthropic.com/v1/models?limit=1000&after_id=claude-opus-5-5']);
+        assert.deepEqual(json(seen[0].init.headers), { 'x-api-key': 'sk-ant-1', 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' });
+        await adapter.test('claude-opus-5-5');
+        const sent = seen[2];
+        assert.equal(sent.url, 'https://api.anthropic.com/v1/messages');
+        assert.deepEqual(json(sent.init.headers), { 'Content-Type': 'application/json', 'x-api-key': 'sk-ant-1', 'anthropic-version': '2026-10-21',
+            'anthropic-dangerous-direct-browser-access': 'true', 'anthropic-beta': 'server-side-fallback-2026-07-01' });
+        const body = JSON.parse(sent.init.body);
+        assert.deepEqual([body.model, body.max_tokens, body.stream, body.messages], ['claude-opus-5-5', 16, false, [{ role: 'user', content: [{ type: 'text', text: 'Reply with: OK' }] }]]);
+        await ns.models.chat(adapter, { model: 'claude-haiku-4-5', messages: [{ role: 'user', content: 'Hi' }] }).catch(() => {});
+        assert.equal(JSON.parse(seen[3].init.body).max_tokens, 64000, 'the model list says how much a model may write');
+        assert.equal(seen[3].init.headers['anthropic-beta'], undefined, 'no fallback for that model, no beta');
+    });
+
+    test('the relay adapter for Anthropic: its format, the beta features as a header on the route and a field of the action', async () => {
+        const seen = [],
+              { context } = load({ fetch: (url, init) => { seen.push({ url, init }); return Promise.resolve(claudeStream(claudeEvents(claudeMessage([{ type: 'text', text: 'Hi' }])))); } }),
+              ns = context.FrameTrailConversationalUI,
+              posted = [],
+              adapter = ns.models.relay({ url: 'relay', provider: 'anthropic', post: (fields) => {
+                  posted.push(Object.fromEntries(fields.entries()));
+                  return Promise.resolve({ status: 'success', code: 0, response: claudeMessage([{ type: 'text', text: 'Hi' }]) });
+              } });
+        assert.deepEqual([adapter.provider, adapter.format], ['anthropic', 'anthropic']);
+        assert.equal((await ns.models.chat(adapter, { model: 'claude-opus-5-5', messages: [{ role: 'system', content: 'S' }, { role: 'user', content: 'Hello' }] })).message.content, 'Hi');
+        assert.equal(seen[0].init.headers['Anthropic-Beta'], 'server-side-fallback-2026-07-01');
+        assert.equal(JSON.parse(seen[0].init.body).system, 'S');
+        adapter.streaming = false;
+        await ns.models.chat(adapter, { model: 'claude-opus-5-5', messages: [{ role: 'user', content: 'Hello' }] });
+        assert.equal(posted[0].beta, 'server-side-fallback-2026-07-01');
+        assert.equal(JSON.parse(posted[0].request).stream, false);
+        const mistral = ns.models.relay({ url: 'relay', post: () => Promise.resolve({}) });
+        assert.deepEqual([mistral.provider, mistral.format], ['mistral', 'chat']);
+    });
+
+    test('a message\'s blocks never reach Mistral', async () => {
+        const { ns } = environment(),
+              bodies = [];
+        await ns.models.chat({ streaming: false, post: (body) => { bodies.push(body); return Promise.resolve(completion(says('Hi'))); } }, { model: 'm', messages: [
+            { role: 'user', content: 'Hi' },
+            { role: 'assistant', content: 'Hello', blocks: [THINK, { type: 'text', text: 'Hello' }] },
+            { role: 'user', content: 'Again' }
+        ] });
+        assert.deepStrictEqual(json(bodies[0].messages), [{ role: 'user', content: 'Hi' }, { role: 'assistant', content: 'Hello' }, { role: 'user', content: 'Again' }]);
+    });
+
+});
+
+
+/* ---------------------------------------------------------------------- */
 /*  The conversation                                                      */
 /* ---------------------------------------------------------------------- */
 
@@ -1880,6 +2209,52 @@ describe('agent.conversation', () => {
         return action;
     }
 
+    test('with Claude: within a turn its blocks go back as they came and the history only grows; earlier turns go back as words and calls', async () => {
+        const { ns, ops } = environment(),
+              store   = lectureStore(ops),
+              think   = (text, signature) => ({ type: 'thinking', thinking: text, signature }),
+              overlay = { start: 20, end: 30, box: { left: 5, top: 75, width: 90, height: 15 },
+                          body: { 'frametrail:type': 'text', 'frametrail:name': 'Title', 'frametrail:attributes': { text: '&lt;p&gt;Cell Biology&lt;/p&gt;' } } },
+              adapter = Object.assign(scripted([
+                  answer(200, claudeMessage([think('', 'c2lnMQ'), { type: 'text', text: 'Adding it.' }, { type: 'tool_use', id: 'toolu_1', name: 'add_overlay', input: overlay }], 'tool_use')),
+                  answer(200, claudeMessage([think('Done now.', 'c2lnMg'), { type: 'text', text: 'Added a title.' }])),
+                  answer(200, claudeMessage([{ type: 'text', text: 'Two.' }]))
+              ]), { format: 'anthropic', provider: 'anthropic' }),
+              chat    = talk(ns, store, adapter, { model: 'claude-opus-5-5' });
+        const first = await chat.send('Add a title');
+        assert.equal(first.state, 'done', first.error && first.error.stack);
+        const [one, two] = adapter.requests;
+        assert.equal(one.system, ns.agent.systemPrompt(ns.prompts));
+        assert.equal(one.tools.length, MANIFEST.operations.length);
+        assert.ok(one.tools.every((tool) => tool.input_schema && tool.input_schema.type === 'object' && !tool.type), 'Claude\'s tools');
+        assert.deepEqual([one.model, one.tool_choice, one.max_tokens, one.fallbacks], ['claude-opus-5-5', { type: 'auto' }, 16000, 'default']);
+        assert.deepStrictEqual(two.messages.slice(0, one.messages.length), one.messages, 'the second request begins with the first');
+        assert.deepStrictEqual(two.messages[1], { role: 'assistant', content: [think('', 'c2lnMQ'), { type: 'text', text: 'Adding it.' }, { type: 'tool_use', id: 'toolu_1', name: 'add_overlay', input: overlay }] });
+        assert.equal(two.messages[2].content[0].type, 'tool_result');
+        const written = json(store.list('overlays')).find((item) => item.body['frametrail:name'] === 'Title');
+        assert.deepStrictEqual(written.generator, { type: 'Software', name: 'FrameTrail-Conversational-UI', model: 'claude-opus-5-5', provider: 'anthropic' });
+        const second = await chat.send('two');
+        assert.equal(second.state, 'done');
+        const three = adapter.requests[2];
+        assert.ok(!JSON.stringify(three).includes('"thinking"'), 'no thinking of an earlier turn');
+        assert.deepStrictEqual(three.messages[1], { role: 'assistant', content: [{ type: 'text', text: 'Adding it.' }, { type: 'tool_use', id: 'toolu_1', name: 'add_overlay', input: overlay }] });
+        assert.deepStrictEqual(three.messages[3], { role: 'assistant', content: [{ type: 'text', text: 'Added a title.' }] });
+        assert.equal(chat.messages.filter((message) => message.blocks).length, 1, 'only the last turn keeps its blocks');
+    });
+
+    test('with Claude: an overloaded service (529) is waited out, and the turn goes on', async () => {
+        const { ns, ops } = environment(),
+              adapter = Object.assign(scripted([
+                  answer(529, { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }),
+                  answer(200, claudeMessage([{ type: 'text', text: 'Here.' }]))
+              ]), { format: 'anthropic', provider: 'anthropic' }),
+              waits = [],
+              turn  = await talk(ns, lectureStore(ops), adapter, { model: 'claude-opus-5-5' }).send('Hi', { wait: (seconds, e) => waits.push(e.status) });
+        assert.equal(turn.state, 'done');
+        assert.deepEqual(waits, [529]);
+        assert.equal(adapter.requests.length, 2);
+    });
+
     test('a tool of the panel: offered beside the operations, run before the transaction, its write in the turn\'s one transaction', async () => {
         const { ns, ops } = environment(),
               store   = lectureStore(ops),
@@ -1973,6 +2348,12 @@ describe('the panel', () => {
 
     const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+    // A label as the panel fills it in for a provider (Mistral unless said).
+    const MISTRAL = { provider: 'Mistral', company: 'Mistral AI' },
+          CLAUDE  = { provider: 'Claude', company: 'Anthropic' };
+    const filled  = (template, names = MISTRAL) => template.replace(/\{(provider|company)\}/g, (match, name) => names[name]);
+    const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
     // The extension in a stand-in FrameTrail with the lecture open, its panel built.
     async function opened(options = {}) {
         const fetches = [],
@@ -2004,8 +2385,8 @@ describe('the panel', () => {
 
     test('without a server it talks to Mistral directly, and first asks for a key', async () => {
         const panel = await opened({ storageMode: 'download' });
-        assert.match(panel.notice(), new RegExp('^' + panel.labels.ConversationalUiNeedsKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-        assert.equal(panel.settings(), panel.labels.ConversationalUiSettingsDirect);
+        assert.match(panel.notice(), new RegExp('^' + escaped(filled(panel.labels.ConversationalUiNeedsKey))));
+        assert.equal(panel.settings(), filled(panel.labels.ConversationalUiSettingsDirect));
         assert.equal(panel.root.querySelector('.conversationalUiSend').disabled, true);
         assert.equal(panel.root.querySelector('textarea').disabled, false);
     });
@@ -2013,11 +2394,11 @@ describe('the panel', () => {
     test('on a server: through the relay when it is there, directly when own keys are allowed, otherwise not at all', async () => {
         const relay = await opened({ storageMode: 'server', status: { status: 'success', code: 0, response: { version: 'dev', capabilities: { relay: true, ownKey: false, models: ['mistral-small-latest'], defaultModel: 'mistral-small-latest' } } } });
         assert.equal(relay.notice(), '');
-        assert.equal(relay.settings(), relay.labels.ConversationalUiSettingsRelay);
+        assert.equal(relay.settings(), filled(relay.labels.ConversationalUiSettingsRelay));
         assert.equal(relay.root.querySelector('.conversationalUiStatus').textContent, 'mistral-small-latest · ' + relay.labels.ConversationalUiViaServer);
         assert.deepEqual(relay.ft.StorageManager.posted, [{ a: 'conversationalUiStatus' }]);
         const own = await opened({ storageMode: 'server', status: { status: 'success', code: 0, response: { version: 'dev', capabilities: { relay: false, ownKey: true } } } });
-        assert.equal(own.settings(), own.labels.ConversationalUiSettingsDirect);
+        assert.equal(own.settings(), filled(own.labels.ConversationalUiSettingsDirect));
         const none = await opened({ storageMode: 'server', status: { status: 'success', code: 0, response: { version: 'dev', capabilities: { relay: false, ownKey: false } } } });
         assert.equal(none.notice(), none.labels.ConversationalUiNotEnabled);
         assert.equal(none.root.querySelector('textarea').disabled, true);
@@ -2034,14 +2415,14 @@ describe('the panel', () => {
               choice = select(panel, 'Connection');
         assert.ok(shown(choice.parentNode.parentNode), 'the choice is shown');
         assert.equal(choice.value, 'relay');
-        assert.equal(panel.settings(), panel.labels.ConversationalUiSettingsRelay);
+        assert.equal(panel.settings(), filled(panel.labels.ConversationalUiSettingsRelay));
         assert.equal(panel.root.querySelector('.conversationalUiLimit').textContent, panel.labels.ConversationalUiSettingsRelayLimit.replace('{count}', '40'));
         assert.equal(panel.notice(), '');
         choice.value = 'direct';
         choice.dispatch('change');
-        assert.equal(panel.settings(), panel.labels.ConversationalUiSettingsDirect);
+        assert.equal(panel.settings(), filled(panel.labels.ConversationalUiSettingsDirect));
         assert.ok(!shown(panel.root.querySelector('.conversationalUiLimit')), 'no limit with one\'s own key');
-        assert.match(panel.notice(), new RegExp('^' + panel.labels.ConversationalUiNeedsKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+        assert.match(panel.notice(), new RegExp('^' + escaped(filled(panel.labels.ConversationalUiNeedsKey))));
         assert.equal(panel.storage['frametrail-conversational-ui-connection'], 'direct');
         assert.equal(panel.root.querySelector('.conversationalUiStatus').textContent, panel.ns.ui.DEFAULT_MODEL);
         choice.value = 'relay';
@@ -2049,9 +2430,9 @@ describe('the panel', () => {
         assert.equal(panel.notice(), '');
         assert.equal(panel.storage['frametrail-conversational-ui-connection'], undefined);
         const again = await opened({ storageMode: 'server', status: capabilities({ ownKey: true }), stored: { 'frametrail-conversational-ui-connection': 'direct' } });
-        assert.equal(again.settings(), again.labels.ConversationalUiSettingsDirect);
+        assert.equal(again.settings(), filled(again.labels.ConversationalUiSettingsDirect));
         const relayOnly = await opened({ storageMode: 'server', status: capabilities({}), stored: { 'frametrail-conversational-ui-connection': 'direct' } });
-        assert.equal(relayOnly.settings(), relayOnly.labels.ConversationalUiSettingsRelay, 'no choice without own keys');
+        assert.equal(relayOnly.settings(), filled(relayOnly.labels.ConversationalUiSettingsRelay), 'no choice without own keys');
         assert.ok(!shown(select(relayOnly, 'Connection').parentNode.parentNode));
     });
 
@@ -2074,7 +2455,7 @@ describe('the panel', () => {
         const on = await opened({ storageMode: 'server', status: capabilities({}), user: admin });
         assert.deepEqual(info(on), [
             on.labels.ConversationalUiServerTitle,
-            'The relay is on. Models: ministral-14b-latest, ministral-8b-latest; default: ministral-14b-latest; 40 requests a day per person.',
+            'The relay is on, to Mistral. Models: ministral-14b-latest, ministral-8b-latest; default: ministral-14b-latest; 40 requests a day per person.',
             on.labels.ConversationalUiServerOwnKeyOff
         ]);
         const unlimited = await opened({ storageMode: 'server', status: capabilities({ requestsPerDay: null, ownKey: true }), user: admin });
@@ -2124,6 +2505,100 @@ describe('the panel', () => {
         undo.click();
         assert.equal(turn.querySelector('.conversationalUiFooter').querySelector('p.conversationalUiState').textContent, panel.labels.ConversationalUiUndoNotOnTop);
         assert.equal(panel.storage['frametrail-conversational-ui-key'], 'test-key');
+    });
+
+    // A models list as fetch gives it, with its json().
+    const listed = (body) => Object.assign(answer(200, body), { json() { return this.text().then(JSON.parse); } });
+
+    test('Claude with one\'s own key: the provider chosen and remembered, its own key and model, its API', async () => {
+        const script = [
+                  claudeMessage([{ type: 'tool_use', id: 'toolu_1', name: 'add_chapter', input: { start: 450, title: 'Summary' } }], 'tool_use'),
+                  claudeMessage([{ type: 'text', text: 'Added **Summary** at 7:30.' }])
+              ],
+              heard = [],
+              panel = await opened({ storageMode: 'download', key: 'mistral-key', fetch: (url, init) => {
+                  if (/^https:\/\/api\.anthropic\.com\/v1\/models/.test(url)) {
+                      return Promise.resolve(listed({ data: [
+                          { type: 'model', id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', max_tokens: 128000 },
+                          { type: 'model', id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', max_tokens: 128000 }
+                      ], has_more: false }));
+                  }
+                  if (url === 'https://api.anthropic.com/v1/messages') { heard.push(init.headers); return Promise.resolve(claudeStream(claudeEvents(script.shift()))); }
+                  return Promise.resolve(listed({ data: [] }));
+              } }),
+              provider = select(panel, 'Provider'),
+              key      = panel.root.querySelectorAll('input').find((el) => el.id.endsWith('Key')),
+              status   = () => panel.root.querySelector('.conversationalUiStatus').textContent;
+        assert.ok(shown(provider.parentNode.parentNode), 'the provider is offered');
+        assert.equal(provider.value, 'mistral');
+        provider.value = 'anthropic';
+        provider.dispatch('change');
+        assert.equal(panel.storage['frametrail-conversational-ui-provider'], 'anthropic');
+        assert.equal(panel.settings(), filled(panel.labels.ConversationalUiSettingsDirect, CLAUDE));
+        assert.match(panel.notice(), new RegExp('^' + escaped(filled(panel.labels.ConversationalUiNeedsKey, CLAUDE))));
+        assert.equal(panel.root.querySelectorAll('label').find((el) => el.htmlFor === key.id).textContent, 'Claude API key');
+        assert.equal(status(), 'claude-opus-5-5', 'Claude\'s default model');
+        key.value = 'sk-ant-1';
+        key.dispatch('change');
+        await tick();
+        await tick();
+        assert.deepEqual(select(panel, 'Model').children.map((option) => option.value), ['claude-opus-5-5', 'claude-sonnet-5-5']);
+        assert.equal(panel.notice(), '');
+        const input = panel.root.querySelector('textarea');
+        input.value = 'Add a summary chapter at 7:30';
+        input.dispatch('keydown', { key: 'Enter', shiftKey: false, isComposing: false });
+        while (panel.root.classList.contains('busy')) { await tick(); }
+        const asked = panel.fetches.filter((entry) => entry.url === 'https://api.anthropic.com/v1/messages');
+        assert.equal(asked.length, 2);
+        assert.deepEqual([asked[0].body.model, typeof asked[0].body.system, asked[0].body.stream], ['claude-opus-5-5', 'string', true]);
+        assert.deepEqual([heard[0]['x-api-key'], heard[0]['anthropic-dangerous-direct-browser-access']], ['sk-ant-1', 'true']);
+        assert.equal(panel.root.querySelector('.conversationalUiAssistant').textContent, 'Added Summary at 7:30.');
+        assert.equal(panel.ft.UndoManager.getUndoDescription(), 'Assistant: Add a summary chapter at 7:30');
+        // Claude's key and model are apart from Mistral's.
+        assert.equal(panel.storage['frametrail-conversational-ui-key-anthropic'], undefined, 'not remembered unless asked');
+        assert.equal(panel.storage['frametrail-conversational-ui-key'], 'mistral-key');
+        select(panel, 'Model').value = 'claude-sonnet-5-5';
+        select(panel, 'Model').dispatch('change');
+        assert.equal(panel.storage['frametrail-conversational-ui-model-anthropic'], 'claude-sonnet-5-5');
+        assert.equal(panel.storage['frametrail-conversational-ui-model'], undefined);
+        provider.value = 'mistral';
+        provider.dispatch('change');
+        assert.deepEqual([key.value, status()], ['mistral-key', panel.ns.ui.DEFAULT_MODEL]);
+        assert.equal(panel.storage['frametrail-conversational-ui-provider'], undefined);
+        provider.value = 'anthropic';
+        provider.dispatch('change');
+        assert.deepEqual([key.value, status()], ['sk-ant-1', 'claude-sonnet-5-5'], 'the key kept in memory, the model remembered');
+        // The next visit starts with Claude, and a key remembered for it.
+        const again = await opened({ storageMode: 'download', fetch: () => Promise.resolve(listed({ data: [] })),
+            stored: { 'frametrail-conversational-ui-provider': 'anthropic', 'frametrail-conversational-ui-key-anthropic': 'sk-ant-2' } });
+        assert.equal(select(again, 'Provider').value, 'anthropic');
+        assert.equal(again.notice(), '');
+        assert.equal(again.root.querySelector('.conversationalUiStatus').textContent, 'claude-opus-5-5');
+    });
+
+    test('the relay to Claude: the server names the provider, Claude\'s API goes through the route, administrators are told', async () => {
+        const admin = { id: '1', name: 'Ada', role: 'admin', guest: false },
+              heard = [],
+              panel = await opened({ storageMode: 'server', user: admin,
+                  status: capabilities({ provider: 'anthropic', models: ['claude-opus-5-5', 'claude-haiku-5-5'], defaultModel: 'claude-opus-5-5' }),
+                  fetch: (url, init) => { heard.push(init.headers); return Promise.resolve(claudeStream(claudeEvents(claudeMessage([{ type: 'text', text: 'Three chapters.' }])))); } });
+        assert.equal(panel.settings(), filled(panel.labels.ConversationalUiSettingsRelay, CLAUDE));
+        assert.ok(!shown(select(panel, 'Provider').parentNode.parentNode), 'no choice of provider through the relay');
+        assert.equal(panel.root.querySelector('.conversationalUiStatus').textContent, 'claude-opus-5-5 · ' + panel.labels.ConversationalUiViaServer);
+        assert.equal(panel.root.querySelector('.conversationalUiIntro').children.at(-1).textContent, filled(panel.labels.ConversationalUiPrivacyRelay, CLAUDE));
+        assert.equal(panel.root.querySelector('.conversationalUiServerInfo').children[1].textContent,
+            'The relay is on, to Claude. Models: claude-opus-5-5, claude-haiku-5-5; default: claude-opus-5-5; 40 requests a day per person.');
+        const input = panel.root.querySelector('textarea');
+        input.value = 'How many chapters?';
+        input.dispatch('keydown', { key: 'Enter', shiftKey: false, isComposing: false });
+        while (panel.root.classList.contains('busy')) { await tick(); }
+        const sent = panel.fetches.at(-1);
+        assert.match(sent.url, /r=relay$/);
+        assert.deepEqual([sent.body.model, typeof sent.body.system, sent.body.max_tokens], ['claude-opus-5-5', 'string', 64000]);
+        assert.equal(heard.at(-1)['Anthropic-Beta'], 'server-side-fallback-2026-07-01');
+        assert.equal(panel.root.querySelector('.conversationalUiAssistant').textContent, 'Three chapters.');
+        const wrong = await opened({ storageMode: 'server', status: capabilities({ relay: false, problem: 'provider' }), user: admin });
+        assert.equal(wrong.root.querySelector('.conversationalUiServerInfo').children[1].textContent, wrong.labels.ConversationalUiServerProvider);
     });
 
     test('names every tool and every error it can meet', () => {

@@ -14,13 +14,14 @@
  * else. Handlers that need more code include it when they are called.
  *
  * - Action conversationalUiStatus: answers that the server part is installed,
- *   which version it is, and how the chat panel reaches Mistral here
- *   (capabilities: relay, ownKey, and the relay's models and limit).
+ *   which version it is, and how the chat panel reaches the model here
+ *   (capabilities: relay, ownKey, and the relay's provider, models and limit).
  *
  *       curl -d a=conversationalUiStatus https://example.org/frametrail/_server/ajaxServer.php
  *
  * - Action conversationalUiChat and route relay: the model relay (relay.php),
- *   Mistral's Chat Completions API through this server, which holds the key.
+ *   the provider's API (Mistral's Chat Completions, or Claude's Messages API)
+ *   through this server, which holds the key.
  * - Route transcribe: the open hypervideo's video transcribed by a
  *   self-hosted Whisper server (transcribe.php), its progress and result
  *   streamed to the panel.
@@ -55,16 +56,51 @@ function ftConversationalUiVersion() {
 
 
 /**
+ * I return what the relay knows of each provider: the API it talks to by
+ * default (baseUrl, whose host is the provider's own), the path of a request
+ * for the next message, the model it starts with when none is configured,
+ * and for Anthropic the API version it asks for.
+ *
+ * @method ftConversationalUiProviders
+ * @return Array  provider name => array("baseUrl", "host", "path", "model", "version"?)
+ */
+function ftConversationalUiProviders() {
+
+    return array(
+        "mistral" => array(
+            "baseUrl" => "https://api.mistral.ai/v1",
+            "host"    => "api.mistral.ai",
+            "path"    => "/chat/completions",
+            "model"   => "ministral-14b-latest"
+        ),
+        "anthropic" => array(
+            "baseUrl" => "https://api.anthropic.com/v1",
+            "host"    => "api.anthropic.com",
+            "path"    => "/messages",
+            "model"   => "claude-opus-5-5",
+            "version" => "2026-10-21"
+        )
+    );
+
+}
+
+
+/**
  * I return the add-on's configuration, the array
  * _data/.auth/conversational-ui.php returns, with every key checked and its
  * default filled in:
  *
- * - apiKey: the key the relay sends upstream (Mistral's, or a gateway's
+ * - provider: whose API the relay speaks, "mistral" (default: Chat
+ *   Completions) or "anthropic" (Claude's Messages API); providerValid: one
+ *   of them;
+ * - apiKey: the key the relay sends upstream (the provider's, or a gateway's
  *   token), or null: no relay;
  * - baseUrl: the API the relay talks to, without a trailing slash; default
- *   Mistral's (https://api.mistral.ai/v1). baseUrlValid: http(s) and a host;
+ *   the provider's (https://api.mistral.ai/v1, https://api.anthropic.com/v1).
+ *   baseUrlValid: http(s) and a host;
  * - allowedModels: the models the relay passes requests for; defaultModel: the
- *   one the panel starts with (one of them). Without either, ministral-14b-latest;
+ *   one the panel starts with (one of them). Without either, the provider's
+ *   (ministral-14b-latest, claude-opus-5-5);
  * - requestsPerDay: requests to the model per person and day, or null for no
  *   limit;
  * - timeout: seconds one request to the model may take (10 to 3600, default 300);
@@ -85,8 +121,13 @@ function ftConversationalUiConfig() {
         return (isset($secrets[$key]) && is_string($secrets[$key]) && trim($secrets[$key]) !== "") ? trim($secrets[$key]) : null;
     };
 
+    $providers     = ftConversationalUiProviders();
+    $provider      = ($text("provider") !== null) ? strtolower($text("provider")) : "mistral";
+    $providerValid = isset($providers[$provider]);
+    $defaults      = $providers[$providerValid ? $provider : "mistral"];
+
     $baseUrl = $text("baseUrl");
-    $baseUrl = ($baseUrl !== null) ? rtrim($baseUrl, "/") : "https://api.mistral.ai/v1";
+    $baseUrl = ($baseUrl !== null) ? rtrim($baseUrl, "/") : $defaults["baseUrl"];
 
     $models = array();
     if (isset($secrets["allowedModels"]) && is_array($secrets["allowedModels"])) {
@@ -99,7 +140,7 @@ function ftConversationalUiConfig() {
 
     $defaultModel = $text("defaultModel");
     if (count($models) === 0) {
-        $models = array($defaultModel !== null ? $defaultModel : "ministral-14b-latest");
+        $models = array($defaultModel !== null ? $defaultModel : $defaults["model"]);
     }
     if ($defaultModel === null || !in_array($defaultModel, $models, true)) {
         $defaultModel = $models[0];
@@ -112,6 +153,8 @@ function ftConversationalUiConfig() {
         ? (int)max(10, min(3600, $secrets["timeout"])) : 300;
 
     return array(
+        "provider"       => $provider,
+        "providerValid"  => $providerValid,
         "apiKey"         => $text("apiKey"),
         "baseUrl"        => $baseUrl,
         "baseUrlValid"   => preg_match('#^https?://[^/\s?\#@]+(/[^\s?\#]*)?$#i', $baseUrl) === 1,
@@ -194,13 +237,14 @@ function ftConversationalUiTranscriptionConfig($secrets) {
 
 
 /**
- * I return how the chat panel may reach Mistral on this server:
+ * I return how the chat panel may reach the model on this server:
  *
- * - relay: the server holds a key and passes requests on (apiKey set, a valid
- *   baseUrl, PHP's curl extension); then also models (the allowed ones),
- *   defaultModel and requestsPerDay (null: no limit);
+ * - relay: the server holds a key and passes requests on (apiKey set, a known
+ *   provider, a valid baseUrl, PHP's curl extension); then also provider
+ *   ("mistral", "anthropic": whose API the panel speaks to it), models (the
+ *   allowed ones), defaultModel and requestsPerDay (null: no limit);
  * - ownKey: users may use their own key directly from the browser (allowOwnKey);
- * - problem: why a configured relay cannot work: "curl" or "baseUrl";
+ * - problem: why a configured relay cannot work: "curl", "provider" or "baseUrl";
  * - transcription: false when it is not set up, else { available, problem?
  *   ("curl", "baseUrl") }, and for administrators also audio ("ffmpeg": the
  *   sound is taken out of the video, "file": the video is sent as it is) and
@@ -217,16 +261,17 @@ function ftConversationalUiCapabilities() {
     $curl   = function_exists("curl_init");
 
     $capabilities = array(
-        "relay"  => $config["apiKey"] !== null && $config["baseUrlValid"] && $curl,
+        "relay"  => $config["apiKey"] !== null && $config["providerValid"] && $config["baseUrlValid"] && $curl,
         "ownKey" => $config["allowOwnKey"]
     );
 
     if ($capabilities["relay"]) {
+        $capabilities["provider"]       = $config["provider"];
         $capabilities["models"]         = $config["allowedModels"];
         $capabilities["defaultModel"]   = $config["defaultModel"];
         $capabilities["requestsPerDay"] = $config["requestsPerDay"];
     } elseif ($config["apiKey"] !== null) {
-        $capabilities["problem"] = $curl ? "baseUrl" : "curl";
+        $capabilities["problem"] = !$curl ? "curl" : (!$config["providerValid"] ? "provider" : "baseUrl");
     }
 
     $transcription = $config["transcription"];

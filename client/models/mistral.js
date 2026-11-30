@@ -78,7 +78,8 @@
 
         var adapter = {
 
-            id: 'mistral',
+            id:       'mistral',
+            provider: 'mistral',
 
             post: function(body, signal) {
                 return fetch(BASE + '/chat/completions', {

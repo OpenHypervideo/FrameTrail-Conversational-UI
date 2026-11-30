@@ -1,11 +1,12 @@
 <?php
 
 /*
- * FrameTrail-Conversational-UI — the model relay: Mistral's Chat Completions
- * API through this server, which holds the key (server mode). The chat panel
- * and the relay speak the same API; the relay passes requests and answers
- * through as they are, and decides only who may send them, for which model,
- * and how many a day.
+ * FrameTrail-Conversational-UI — the model relay: the provider's API through
+ * this server, which holds the key (server mode): Mistral's Chat Completions
+ * (/chat/completions), or with provider "anthropic" Claude's Messages API
+ * (/messages). The chat panel speaks the provider's API to the relay, which
+ * passes requests and answers through as they are, and decides only who may
+ * send them, for which model, and how many a day.
  *
  * - Route relay (_server/extension.php?e=conversational-ui&r=relay): POST the
  *   request as JSON ("stream": true); the answer is the model's stream of
@@ -21,8 +22,11 @@
  *   (503: no key, no curl, an invalid baseUrl; 502: the service refused the
  *   server's key). Requests it cannot pass on: 400 (not a JSON object, the
  *   wrong "stream", a model it does not allow), 405, 413, 415.
+ * - For Anthropic, the beta features a request uses come along as the header
+ *   Anthropic-Beta (the route) or the field "beta" (the action), and go on as
+ *   anthropic-beta when they are a list of names.
  *
- * The configuration (key, baseUrl, models, limit, timeout) is
+ * The configuration (provider, key, baseUrl, models, limit, timeout) is
  * ftConversationalUiConfig() in extension.php. The count of the day's
  * requests is _data/.extensions/conversational-ui/usage.json.
  */
@@ -163,48 +167,105 @@ function ftConversationalUiRelayInstance($config) {
 
 
 /**
- * I say whether a base URL is Mistral's own API, which gets no identity
- * headers: it has no use for them.
+ * I say whether a base URL is a provider's own API (Mistral's, Anthropic's),
+ * which gets no identity headers: it has no use for them.
  *
- * @method ftConversationalUiRelayIsMistral
+ * @method ftConversationalUiRelayIsProvider
  * @param {String} $baseUrl
  * @return Boolean
  */
-function ftConversationalUiRelayIsMistral($baseUrl) {
+function ftConversationalUiRelayIsProvider($baseUrl) {
 
     $host = parse_url($baseUrl, PHP_URL_HOST);
+    if (!is_string($host)) {
+        return false;
+    }
 
-    return is_string($host) && strtolower($host) === "api.mistral.ai";
+    foreach (ftConversationalUiProviders() as $provider) {
+        if (strtolower($host) === $provider["host"]) {
+            return true;
+        }
+    }
+
+    return false;
 
 }
 
 
 /**
- * I return the headers of a request to the model service: the key, the
- * types, and for a gateway (any baseUrl but Mistral's) who is asking
- * (X-FrameTrail-User) from which instance (X-FrameTrail-Instance).
+ * I return whose API the relay speaks: the configuration's provider, Mistral
+ * when it names none.
+ *
+ * @method ftConversationalUiRelayProvider
+ * @param {Array} $config
+ * @return String  "mistral" or "anthropic"
+ */
+function ftConversationalUiRelayProvider($config) {
+
+    return (isset($config["provider"]) && $config["provider"] === "anthropic") ? "anthropic" : "mistral";
+
+}
+
+
+/**
+ * I return the beta features a request names, as the anthropic-beta header
+ * takes them, when they are a list of names (lower-case letters, digits and
+ * hyphens, separated by commas, at most 256 characters), else null.
+ *
+ * @method ftConversationalUiRelayBeta
+ * @param {Mixed} $value  the request's Anthropic-Beta header or beta field
+ * @return String|null
+ */
+function ftConversationalUiRelayBeta($value) {
+
+    if (!is_string($value) || strlen($value) > 256 || preg_match('/^[a-z0-9-]+(,[a-z0-9-]+)*$/', $value) !== 1) {
+        return null;
+    }
+
+    return $value;
+
+}
+
+
+/**
+ * I return the headers of a request to the model service: the key (Mistral's
+ * as a bearer token, Anthropic's as x-api-key with the API version and the
+ * request's beta features), the types, and for a gateway (any baseUrl but a
+ * provider's own) who is asking (X-FrameTrail-User) from which instance
+ * (X-FrameTrail-Instance).
  *
  * @method ftConversationalUiRelayHeaders
  * @param {Array} $config
  * @param {Array} $user
  * @param {Boolean} $stream
+ * @param {String|null} $beta  the beta features the request uses (Anthropic), as ftConversationalUiRelayBeta() checked them
  * @return Array  lines for CURLOPT_HTTPHEADER
  */
-function ftConversationalUiRelayHeaders($config, $user, $stream) {
+function ftConversationalUiRelayHeaders($config, $user, $stream, $beta = null) {
 
     $line = function($value) {
         return preg_replace('/[\x00-\x1F\x7F]+/', " ", (string)$value);
     };
 
-    $headers = array(
-        "Authorization: Bearer " . $line($config["apiKey"]),
-        "Content-Type: application/json",
-        "Accept: " . ($stream ? "text/event-stream" : "application/json"),
-        // curl would ask for "100 Continue" before a body over 1 KB.
-        "Expect:"
-    );
+    if (ftConversationalUiRelayProvider($config) === "anthropic") {
+        $providers = ftConversationalUiProviders();
+        $headers   = array(
+            "x-api-key: " . $line($config["apiKey"]),
+            "anthropic-version: " . $providers["anthropic"]["version"]
+        );
+        if (ftConversationalUiRelayBeta($beta) !== null) {
+            $headers[] = "anthropic-beta: " . $beta;
+        }
+    } else {
+        $headers = array("Authorization: Bearer " . $line($config["apiKey"]));
+    }
 
-    if (!ftConversationalUiRelayIsMistral($config["baseUrl"])) {
+    $headers[] = "Content-Type: application/json";
+    $headers[] = "Accept: " . ($stream ? "text/event-stream" : "application/json");
+    // curl would ask for "100 Continue" before a body over 1 KB.
+    $headers[] = "Expect:";
+
+    if (!ftConversationalUiRelayIsProvider($config["baseUrl"])) {
         $headers[] = "X-FrameTrail-User: " . $line(ftConversationalUiRelayUserId($user));
         $headers[] = "X-FrameTrail-Instance: " . $line(ftConversationalUiRelayInstance($config));
     }
@@ -291,7 +352,7 @@ function ftConversationalUiRelayAdmit($body, $stream, $now = null) {
 
     $config = ftConversationalUiConfig();
 
-    if ($config["apiKey"] === null || !$config["baseUrlValid"]) {
+    if ($config["apiKey"] === null || !$config["providerValid"] || !$config["baseUrlValid"]) {
         return ftConversationalUiRelayFailure(503, "The assistant is not set up on this server.", "notConfigured");
     }
     if (!function_exists("curl_init")) {
@@ -368,7 +429,8 @@ function ftConversationalUiRelayExchange($config, $headers, $body, $stream, $onC
 
     $result = array("status" => 0, "headers" => array(), "body" => "", "streamed" => false, "error" => 0, "stopped" => false);
 
-    $curl = curl_init($config["baseUrl"] . "/chat/completions");
+    $providers = ftConversationalUiProviders();
+    $curl      = curl_init($config["baseUrl"] . $providers[ftConversationalUiRelayProvider($config)]["path"]);
 
     curl_setopt_array($curl, array(
         CURLOPT_POST           => true,
@@ -626,7 +688,8 @@ function ftConversationalUiRelay($ext) {
     $started = false;
 
     $result = ftConversationalUiRelayExchange($config,
-        ftConversationalUiRelayHeaders($config, $admitted["user"], true),
+        ftConversationalUiRelayHeaders($config, $admitted["user"], true,
+            isset($_SERVER["HTTP_ANTHROPIC_BETA"]) ? $_SERVER["HTTP_ANTHROPIC_BETA"] : null),
         $admitted["body"],
         true,
         function($chunk) use (&$started) {
@@ -709,7 +772,8 @@ function ftConversationalUiChat($ext) {
     @set_time_limit($config["timeout"] + 30);
 
     $result = ftConversationalUiRelayExchange($config,
-        ftConversationalUiRelayHeaders($config, $admitted["user"], false),
+        ftConversationalUiRelayHeaders($config, $admitted["user"], false,
+            isset($_POST["beta"]) ? $_POST["beta"] : null),
         $admitted["body"],
         false);
 

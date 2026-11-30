@@ -106,7 +106,7 @@
      *
      * @param {Object} options
      * @param {Object} options.store       the live store (or a model store)
-     * @param {Object} options.adapter     models.mistral() or models.relay()
+     * @param {Object} options.adapter     models.mistral(), models.anthropic() or models.relay()
      * @param {String} options.model       the model's id
      * @param {String} [options.reasoningEffort]
      * @param {Object} [options.prompts]   the prompt fragments by name (default: the bundle's)
@@ -128,7 +128,8 @@
             running     = null;
 
         function generator() {
-            return { type: 'Software', name: GENERATOR_NAME, model: options.model, provider: 'mistral' };
+            var provider = (options.adapter && typeof options.adapter.provider === 'string') ? options.adapter.provider : 'mistral';
+            return { type: 'Software', name: GENERATOR_NAME, model: options.model, provider: provider };
         }
 
         function describe(request) {
@@ -196,6 +197,11 @@
             if (running) { return Promise.reject(new Error('A turn is running')); }
 
             handlers = handlers || {};
+
+            // What a model keeps of its messages to have them back as they came (Claude's blocks, with its
+            // thinking) goes back only within the turn that made them: there the history only grows. Earlier
+            // turns, and a failed attempt now resumed, go back as their text and tool calls (models/anthropic.js).
+            messages.forEach(function(message) { delete message.blocks; });
 
             var store      = options.store,
                 adapter    = options.adapter,
@@ -302,7 +308,7 @@
                             onText: function(piece, all) { emit('text', all, round); }
                         });
                     } catch (e) {
-                        var transient = e.code === 'rateLimit' || (e.code === 'service' && [502, 503, 504].indexOf(e.status) >= 0);
+                        var transient = e.code === 'rateLimit' || (e.code === 'service' && [502, 503, 504, 529].indexOf(e.status) >= 0);
                         if (!transient) { throw e; }
                         var delay = (typeof e.retryAfter === 'number') ? e.retryAfter : delays[Math.min(attempt, delays.length - 1)];
                         if (attempt >= MAX_RETRIES || waited + delay > budget) { throw e; }

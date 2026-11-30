@@ -36,7 +36,7 @@ window.FrameTrailConversationalUI = {
     // FrameTrail's lint (FrameTrailLint) run on a store, set by lint/lint.js.
     lint: null,
 
-    // Mistral's Chat Completions API and the adapters that reach it, filled by models/*.js.
+    // The model: one request (Chat Completions in, whichever wire format), the formats and the adapters that reach Mistral and Claude, filled by models/*.js.
     models: {},
 
     // Transcription on the server and the WebVTT made of it, filled by media/*.js.

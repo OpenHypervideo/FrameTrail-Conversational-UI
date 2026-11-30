@@ -9,15 +9,18 @@
  * - **Access** follows the storage mode: on a server the add-on's status
  *   action tells whether the relay is there (no key needed) or users may use
  *   their own key directly, or both, when the user chooses (remembered);
- *   every other mode talks to Mistral directly. The relay needs a signed-in
- *   user. Administrators see in the settings what the server has.
+ *   every other mode talks to the provider directly. The relay needs a
+ *   signed-in user. Administrators see in the settings what the server has.
+ * - **Providers:** the relay speaks to the server's (its status says which);
+ *   with one's own key the user chooses Mistral or Claude (remembered), and
+ *   each keeps its own key and model.
  * - **Conversations** are kept in memory per hypervideo, so switching back
  *   brings the conversation back; they are not saved.
  * - **Turns** are one undo step each: "Undo this turn" works while the turn's
  *   step is the latest in FrameTrail's undo history (UndoManager), and
  *   becomes "Redo this turn" once undone.
  * - The key is kept in memory, or in localStorage when the user chooses to
- *   remember it; the model is remembered in localStorage.
+ *   remember it; the model is remembered in localStorage (both per provider).
  * - **Transcription** (server mode, where the server has it set up): the
  *   server transcribes the video (media/transcribe.js) for the model's tool
  *   transcribe_video, whose subtitles are written in the turn's undo step, and
@@ -34,12 +37,25 @@
         media  = ConversationalUI.media,
         ops    = ConversationalUI.ops;
 
-    // Chosen by the evaluation (scripts/eval-models.mjs) among the models a free key may use.
-    var DEFAULT_MODEL = 'ministral-14b-latest';
+    // The model a provider starts with: Mistral's chosen by the evaluation (scripts/eval-models.mjs)
+    // among the models a free key may use; Claude's the current Opus.
+    var DEFAULT_MODELS = { mistral: 'ministral-14b-latest', anthropic: 'claude-opus-5-5' },
+        DEFAULT_MODEL  = DEFAULT_MODELS.mistral;
 
     var STORAGE_KEY        = 'frametrail-conversational-ui-key',
         STORAGE_MODEL      = 'frametrail-conversational-ui-model',
-        STORAGE_CONNECTION = 'frametrail-conversational-ui-connection';
+        STORAGE_CONNECTION = 'frametrail-conversational-ui-connection',
+        STORAGE_PROVIDER   = 'frametrail-conversational-ui-provider';
+
+    // Where a provider's key and model are remembered: Mistral's under the names above, another's with its name after them.
+    function storageName(base, provider) {
+        return (provider === 'anthropic') ? base + '-anthropic' : base;
+    }
+
+    // A provider's names in the panel's words (ui/settings.js).
+    function providerOf(id) {
+        return ui.PROVIDERS[id] || ui.PROVIDERS.mistral;
+    }
 
     var DIRECT_MODES = ['local', 'file', 'download', 'static'];
 
@@ -71,6 +87,9 @@
         key:           'ConversationalUiErrorKey',
         model:         'ConversationalUiErrorModel',
         rateLimit:     'ConversationalUiErrorRateLimit',
+        billing:       'ConversationalUiErrorBilling',
+        refused:       'ConversationalUiErrorRefused',
+        cors:          'ConversationalUiErrorCors',
         request:       'ConversationalUiErrorRequest',
         service:       'ConversationalUiErrorService',
         network:       'ConversationalUiErrorNetwork',
@@ -201,15 +220,22 @@
      * @param {Error} error
      * @param {String} [model]
      * @param {String} [language]  the interface's, for dates
+     * @param {String} [provider]  'mistral' (default) or 'anthropic', whose name the words use
      * @return {String}
      */
-    function errorText(labels, error, model, language) {
+    function errorText(labels, error, model, language, provider) {
         var code   = error && error.code,
-            detail = (error && error.message && error.message !== code) ? error.message : '';
+            detail = (error && error.message && error.message !== code) ? error.message : '',
+            names  = providerOf(provider);
         if (monthlyQuota(error)) {
             return format(labels['ConversationalUiErrorQuotaMonth'], { date: renewalDate(error, language) }).trim();
         }
-        return format(labels[ERROR_LABELS[code] || 'ConversationalUiErrorOther'], { model: model || '', detail: detail }).trim();
+        var text = format(labels[ERROR_LABELS[code] || 'ConversationalUiErrorOther'], {
+            model: model || '', detail: detail, provider: names.name, company: names.company
+        }).trim();
+        // Mistral's free plan allows some models few requests, some none.
+        if (code === 'rateLimit' && names === ui.PROVIDERS.mistral) { text += ' ' + labels['ConversationalUiMistralFreePlan']; }
+        return text;
     }
 
     /**
@@ -295,9 +321,11 @@
 
         var found        = { mode: 'none', reason: 'checking' },
             access       = found,
-            chosen       = storageGet(STORAGE_MODEL),
             connection   = storageGet(STORAGE_CONNECTION) === 'direct' ? 'direct' : 'relay',
-            values       = { key: '', remember: false, model: chosen || DEFAULT_MODEL, models: [] },
+            own          = storageGet(STORAGE_PROVIDER) === 'anthropic' ? 'anthropic' : 'mistral',  // the provider for one's own key
+            keys         = {},
+            remembers    = {},
+            values       = { provider: own, key: '', remember: false, model: chosenModel(own) || DEFAULT_MODELS[own], models: [] },
             sessions     = {},
             session      = null,
             hypervideoId = null,
@@ -307,10 +335,17 @@
             transcribing = false,    // the server is transcribing for this panel (the tool or the Transcripts mode)
             busy         = false;
 
-        var remembered = storageGet(STORAGE_KEY);
-        if (remembered) {
-            values.key = remembered;
-            values.remember = true;
+        // The keys by provider: in memory, or remembered on this device.
+        Object.keys(DEFAULT_MODELS).forEach(function(id) {
+            var remembered = storageGet(storageName(STORAGE_KEY, id));
+            keys[id]      = remembered || '';
+            remembers[id] = !!remembered;
+        });
+        values.key      = keys[own];
+        values.remember = remembers[own];
+
+        function chosenModel(provider) {
+            return storageGet(storageName(STORAGE_MODEL, provider));
         }
 
 
@@ -364,6 +399,7 @@
                 var adapter = currentAdapter();
                 if (!adapter) { return Promise.reject(models.chatError('key', '')); }
                 if (adapter.test) { return adapter.test(values.model); }
+                // The relay: its provider's smallest request (models.chat() puts it into the relay's format).
                 return models.chat(adapter, { model: values.model, messages: [{ role: 'user', content: 'Reply with: OK' }], max_tokens: 3 });
             }
         });
@@ -396,6 +432,7 @@
                 if (server.relay === true) {
                     return {
                         mode:         'relay',
+                        provider:     (server.provider === 'anthropic') ? 'anthropic' : 'mistral',
                         models:       Array.isArray(server.models) ? server.models.filter(function(m) { return typeof m === 'string'; }) : [],
                         defaultModel: (typeof server.defaultModel === 'string') ? server.defaultModel : null,
                         limit:        (typeof server.requestsPerDay === 'number') ? server.requestsPerDay : null,
@@ -431,15 +468,21 @@
 
         function applyConnection() {
             access = effective();
+            var chosen;
             if (access.mode === 'relay') {
-                // The server's default, unless the user chose a model it allows.
-                values.models = access.models.map(function(id) { return { id: id, name: id }; });
-                values.model  = (chosen && access.models.indexOf(chosen) >= 0) ? chosen
+                // The server's provider and default, unless the user chose a model it allows.
+                values.provider = access.provider;
+                chosen          = chosenModel(access.provider);
+                values.models   = access.models.map(function(id) { return { id: id, name: id }; });
+                values.model    = (chosen && access.models.indexOf(chosen) >= 0) ? chosen
                     : access.defaultModel || access.models[0] || values.model;
-            } else if (access.choice) {
-                // Away from the relay: the key's models, once listed.
-                values.models = [];
-                values.model  = chosen || DEFAULT_MODEL;
+            } else if (access.choice || values.provider !== own) {
+                // Away from the relay, or another provider: its key, and its models once listed.
+                values.provider = own;
+                values.key      = keys[own];
+                values.remember = remembers[own];
+                values.models   = [];
+                values.model    = chosenModel(own) || DEFAULT_MODELS[own];
             }
             form.refresh();
             if (access.mode === 'direct' && values.key) { form.loadModels(); }
@@ -465,16 +508,17 @@
             if (access.mode === 'relay') {
                 if (!relay) {
                     relay = models.relay({
-                        url:    StorageManager.extensionURL('conversational-ui', 'relay'),
-                        post:   StorageManager.serverPost,
-                        models: values.models
+                        url:      StorageManager.extensionURL('conversational-ui', 'relay'),
+                        post:     StorageManager.serverPost,
+                        models:   values.models,
+                        provider: access.provider
                     });
                 }
                 return relay;
             }
             if (access.mode === 'direct' && values.key) {
-                if (!direct || direct.key !== values.key) {
-                    direct = models.mistral({ key: values.key });
+                if (!direct || direct.key !== values.key || direct.provider !== values.provider) {
+                    direct = (values.provider === 'anthropic') ? models.anthropic({ key: values.key }) : models.mistral({ key: values.key });
                     direct.key = values.key;
                 }
                 return direct;
@@ -483,17 +527,23 @@
         }
 
         function changeSettings(changes) {
+            if (changes.provider !== undefined) {
+                own = (changes.provider === 'anthropic') ? 'anthropic' : 'mistral';
+                storageSet(STORAGE_PROVIDER, (own === 'anthropic') ? own : null);
+                applyConnection();
+                return;
+            }
             if (changes.key !== undefined) {
-                values.key = changes.key;
-                if (values.remember) { storageSet(STORAGE_KEY, values.key); }
+                values.key = keys[values.provider] = changes.key;
+                if (values.remember) { storageSet(storageName(STORAGE_KEY, values.provider), values.key); }
             }
             if (changes.remember !== undefined) {
-                values.remember = changes.remember;
-                storageSet(STORAGE_KEY, values.remember ? values.key : null);
+                values.remember = remembers[values.provider] = changes.remember;
+                storageSet(storageName(STORAGE_KEY, values.provider), values.remember ? values.key : null);
             }
             if (changes.model !== undefined) {
-                values.model = chosen = changes.model;
-                storageSet(STORAGE_MODEL, values.model);
+                values.model = changes.model;
+                storageSet(storageName(STORAGE_MODEL, values.provider), values.model);
             }
             if (changes.connection !== undefined) {
                 connection = (changes.connection === 'direct') ? 'direct' : 'relay';
@@ -547,7 +597,8 @@
             notice.innerHTML = '';
             notice.classList.toggle('active', !!reason && !busy);
             if (reason) {
-                notice.append(document.createTextNode(labels[UNAVAILABLE_LABELS[reason]] || labels['ConversationalUiNotEnabled']));
+                notice.append(document.createTextNode(format(labels[UNAVAILABLE_LABELS[reason]] || labels['ConversationalUiNotEnabled'],
+                    { provider: providerOf(values.provider).name })));
                 if (reason === 'key' || (reason === 'login' && access.choice)) {
                     var open = button('conversationalUiOpenSettings', labels['ConversationalUiSettings']);
                     open.addEventListener('click', function() { toggleSettings(true); });
@@ -568,7 +619,8 @@
             transcribeButton.disabled = busy;
 
             if (session) {
-                session.intro.privacy.textContent = labels[access.mode === 'relay' ? 'ConversationalUiPrivacyRelay' : 'ConversationalUiPrivacy'];
+                session.intro.privacy.textContent = format(labels[access.mode === 'relay' ? 'ConversationalUiPrivacyRelay' : 'ConversationalUiPrivacy'],
+                    { company: providerOf(values.provider).company });
                 showTranscriptHint(session, offered);
             }
 
@@ -778,7 +830,7 @@
                     var el   = element('div', 'conversationalUiWaiting'),
                         left = Math.ceil(seconds);
                     function show() {
-                        el.textContent = format(labels['ConversationalUiWaiting'], { seconds: left });
+                        el.textContent = format(labels['ConversationalUiWaiting'], { seconds: left, provider: providerOf(values.provider).name });
                     }
                     show();
                     view.waiting = {
@@ -810,7 +862,7 @@
             }
 
             if (turn.error) {
-                var error = errorMessage('message active error', errorText(labels, turn.error, current.conversation.model, language), turn.error);
+                var error = errorMessage('message active error', errorText(labels, turn.error, current.conversation.model, language, values.provider), turn.error);
                 view.footer.append(error);
             }
 
@@ -1296,5 +1348,6 @@
     ui.ERROR_LABELS             = ERROR_LABELS;
     ui.UNAVAILABLE_LABELS       = UNAVAILABLE_LABELS;
     ui.DEFAULT_MODEL            = DEFAULT_MODEL;
+    ui.DEFAULT_MODELS           = DEFAULT_MODELS;
 
 })(window.FrameTrailConversationalUI);
