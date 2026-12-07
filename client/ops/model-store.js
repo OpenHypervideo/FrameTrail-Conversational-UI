@@ -21,9 +21,7 @@
  * whose clip does not say).
  *
  * Its reads around the data are the edit API's too: getInfo(), getUser(),
- * permission(kind), listHypervideos(). Beyond the edit API: versions() (the
- * compare-and-swap tokens of the files) and resources() (the resources the
- * bundle carries, for the lint rules).
+ * permission(kind), listHypervideos(). Beyond the edit API: versions() (the compare-and-swap tokens of the files), and for the lint rules what the bundle carries of the resources (resources()), the tag definitions (tagdefinitions()) and the declared viewer variables (variables()).
  *
  * Needs window.FrameTrailSerializer, FrameTrailSchema and FrameTrailSchemas,
  * which FrameTrail loads before any extension.
@@ -199,6 +197,24 @@
                 return (isObject(project.resources) && isObject(project.resources.resources)) ? clone(project.resources.resources) : null;
             }
             return isObject(bundle.resources) ? clone(bundle.resources) : null;
+        }
+
+        // An object of the bundle as FrameTrailLint.partsOf() reads it: PHP's [] for {} is an empty one, anything else none.
+        function knownObject(value) {
+            return isObject(value) ? clone(value) : ((Array.isArray(value) && !value.length) ? {} : null);
+        }
+
+        // The tag definitions the bundle carries (a project's all of them, a hypervideo's those its items use); null when it carries none.
+        function knownTagDefinitions() {
+            return knownObject(project ? project.tagdefinitions : bundle.tagdefinitions);
+        }
+
+        // The declared viewer variables: a project's index declares all of them (none where it has no such key), a hypervideo bundle those its items name; null when they are not known.
+        function knownVariables() {
+            if (project) {
+                return isObject(project.hypervideosIndex) ? knownObject(project.hypervideosIndex.variables || {}) : null;
+            }
+            return knownObject(bundle.variables);
         }
 
         function creatorId() {
@@ -986,6 +1002,8 @@
             listHypervideos: listHypervideos,
             versions:        versions,
             resources:       knownResources,
+            tagdefinitions:  knownTagDefinitions,
+            variables:       knownVariables,
 
             getHypervideo:   getHypervideo,
             list:            list,

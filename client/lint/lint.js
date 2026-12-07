@@ -9,11 +9,7 @@
  *     ConversationalUI.lint.run(store, { rules: ['chapter-order'] });
  *     // → { errors, warnings, findings: [{ rule, severity, kind, ref, creator?, related?, message }] }
  *
- * It reads the store's items as stored, its chapters, its time (getInfo) and
- * subtitles, and the resources where the store knows them (resources(); the
- * editor's store does not, so unknown-resource finds nothing there). Code
- * snippets are no kind of the edit API (FrameTrail has no editor for them),
- * so they are read from the hypervideo's contents.
+ * It reads the store's items as stored, its chapters, its time (getInfo) and subtitles, and where the store knows them the resources (resources()), the tag definitions (tagdefinitions()) and the declared viewer variables (variables()). The editor's store knows none of them, so there the rules that need them find nothing (unknown-resource, those about tags' groups, variable-unknown). Code snippets are no kind of the edit API (FrameTrail has no editor for them), so they are read from the hypervideo's contents.
  */
 
 (function(ConversationalUI) {
@@ -40,7 +36,7 @@
     /**
      * I read what FrameTrailLint.run() reads from a store: the hypervideo,
      * its time, items, chapters (sorted), subtitles and, where the store has
-     * resources(), the resources.
+     * them, the resources, tag definitions and declared variables.
      */
     function collect(store) {
 
@@ -58,7 +54,9 @@
                               var entry = store.get('subtitles', file.srclang);
                               return { lang: String(file.srclang), vtt: (entry && typeof entry.vtt === 'string') ? entry.vtt : null };
                           }),
-            resources:    (typeof store.resources === 'function') ? store.resources() : null
+            resources:    (typeof store.resources === 'function') ? store.resources() : null,
+            tagdefinitions: (typeof store.tagdefinitions === 'function') ? store.tagdefinitions() : null,
+            variables:    (typeof store.variables === 'function') ? store.variables() : null
         };
 
     }

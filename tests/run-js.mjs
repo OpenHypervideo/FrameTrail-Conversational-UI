@@ -44,6 +44,7 @@ const FRAMETRAIL = path.resolve(ROOT, (process.argv.find((arg) => arg.startsWith
 // FrameTrail's pure scripts, in the order its index.html loads them.
 const FRAMETRAIL_SCRIPTS = [
     'src/_shared/frametrail-core/serialization/FrameTrailKeyframes.js',
+    'src/_shared/frametrail-core/variables/FrameTrailVariables.js',
     'src/_shared/frametrail-core/serialization/FrameTrailSerializer.js',
     'src/_shared/frametrail-core/serialization/FrameTrailLint.js',
     'src/_shared/frametrail-core/schema/FrameTrailSchema.js',
