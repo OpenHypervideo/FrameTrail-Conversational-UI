@@ -69,6 +69,9 @@
             var tags = item['frametrail:tags'];
             if (Array.isArray(tags) && tags.length) { summary.tags = clone(tags); }
 
+            var condition = item['frametrail:condition'];
+            if (isObject(condition) && Object.keys(condition).length) { summary.condition = clone(condition); }
+
             return summary;
 
         };
@@ -137,6 +140,52 @@
     }
 
     /**
+     * I return a condition (frametrail:condition) as the operations write it, or null for none (null, or no clause). A clause null (the variable has no value) is written [null], and { not: null } (it has one) { not: [null] }: FrameTrail reads them the same, and a merge patch can carry them, where null would remove the clause.
+     */
+    function conditionOf(condition) {
+
+        if (!isObject(condition) || !Object.keys(condition).length) { return null; }
+
+        var out = {};
+
+        Object.keys(condition).forEach(function(name) {
+            var clause = condition[name];
+            if (clause === null) {
+                out[name] = [null];
+            } else if (isObject(clause) && clause.not === null && Object.keys(clause).length === 1) {
+                out[name] = { not: [null] };
+            } else {
+                out[name] = clone(clause);
+            }
+        });
+
+        return out;
+
+    }
+
+    // An object input (bindings) as written: null for none (null, or no key).
+    function objectOf(value) {
+        return (isObject(value) && Object.keys(value).length) ? clone(value) : null;
+    }
+
+    /**
+     * I add to a merge patch what replaces a property of an item as a whole with value, or removes it when value is null; nothing when it is so already.
+     */
+    function replaceIn(patch, current, key, value) {
+
+        var was = has(current, key) ? current[key] : null;
+
+        if (value === null) {
+            if (was !== null && was !== undefined) { patch[key] = null; }
+            return;
+        }
+
+        var change = (was === null || was === undefined) ? clone(value) : util.diffPatch(was, value);
+        if (change !== undefined) { patch[key] = change; }
+
+    }
+
+    /**
      * I make the target selector of an overlay from its time, box, rotation
      * and keyframes, as FrameTrail writes it: with keyframes the box is the
      * area the box moves in (FrameTrailKeyframes.unionBox) and a rotation
@@ -180,9 +229,14 @@
             body:   clone(input.body)
         };
 
+        var condition = conditionOf(input.condition),
+            bindings  = objectOf(input.bindings);
+
         if (has(input, 'tags'))   { item['frametrail:tags'] = clone(input.tags); }
         if (has(input, 'pause'))  { item['frametrail:pause'] = input.pause; }
         if (has(input, 'events')) { item['frametrail:events'] = clone(input.events); }
+        if (condition)            { item['frametrail:condition'] = condition; }
+        if (bindings)             { item['frametrail:bindings'] = bindings; }
         if (generator !== undefined) { item.generator = clone(generator); }
 
         return item;
@@ -241,6 +295,9 @@
         if (has(input, 'tags'))   { patch['frametrail:tags'] = clone(input.tags); }
         if (has(input, 'events')) { patch['frametrail:events'] = clone(input.events); }
 
+        if (has(input, 'condition')) { replaceIn(patch, current, 'frametrail:condition', conditionOf(input.condition)); }
+        if (has(input, 'bindings'))  { replaceIn(patch, current, 'frametrail:bindings', objectOf(input.bindings)); }
+
         if (has(input, 'pause')) {
             patch['frametrail:pause'] = input.pause;
             // An onStart that only pauses is the older form of the pause: it goes, as when the pause is switched in FrameTrail's editor.
@@ -265,8 +322,12 @@
             body:   clone(input.body)
         };
 
+        var condition = conditionOf(input.condition);
+
         if (has(input, 'tags'))  { item['frametrail:tags'] = clone(input.tags); }
         if (has(input, 'pause')) { item['frametrail:pause'] = input.pause; }
+        if (condition)           { item['frametrail:condition'] = condition; }
+        if (typeof input.tagRelation === 'string') { item['frametrail:tagRelation'] = input.tagRelation; }
         if (generator !== undefined) { item.generator = clone(generator); }
 
         return item;
@@ -288,6 +349,9 @@
         if (has(input, 'body'))  { patch.body = clone(input.body); }
         if (has(input, 'tags'))  { patch['frametrail:tags'] = clone(input.tags); }
         if (has(input, 'pause')) { patch['frametrail:pause'] = input.pause; }
+
+        if (has(input, 'condition'))   { replaceIn(patch, current, 'frametrail:condition', conditionOf(input.condition)); }
+        if (has(input, 'tagRelation')) { replaceIn(patch, current, 'frametrail:tagRelation', input.tagRelation); }
 
         return finishPatch(patch, generator);
 

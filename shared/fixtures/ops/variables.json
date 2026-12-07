@@ -1,0 +1,758 @@
+{
+    "description": "Viewer variables (FrameTrail 1.5.6 and later): the variables a hypervideo names and declares, conditions on overlays, annotations and subtitle cues, bindings, and how the values of a tag group relate.",
+    "data": "variables",
+    "user": { "id": "1", "name": "Ada", "role": "user" },
+    "generator": {
+        "type": "Software",
+        "name": "FrameTrail-Conversational-UI",
+        "model": "mistral-medium-latest",
+        "provider": "mistral"
+    },
+    "now": 1793000000000,
+    "cases": [
+        {
+            "name": "inspect_hypervideo: the declared variables, then those only named",
+            "op": { "op": "inspect_hypervideo" },
+            "result": {
+                "id": "1",
+                "name": "Tomorrow's Weather",
+                "video": "1_1790000000_forecast.mp4",
+                "duration": 120,
+                "timeRange": { "start": 0, "end": 120 },
+                "subtitles": ["en"],
+                "layout": { "top": [], "bottom": [], "left": [], "right": [{ "type": "Transcript", "name": "Transcript" }] },
+                "counts": { "overlays": 4, "annotations": 2, "ownAnnotations": 2, "chapters": 0 },
+                "overlayTypes": { "quiz": 1, "text": 2, "counter": 1 },
+                "timeMap": [
+                    { "start": 0, "end": 30, "overlays": 3, "annotations": 1 },
+                    { "start": 30, "end": 60, "overlays": 1, "annotations": 0 },
+                    { "start": 60, "end": 90, "overlays": 0, "annotations": 1 },
+                    { "start": 90, "end": 120, "overlays": 0, "annotations": 0 }
+                ],
+                "user": { "id": "1", "name": "Ada", "role": "user", "guest": false },
+                "canEdit": true,
+                "canAnnotate": true,
+                "description": "A forecast that plays differently for each region.",
+                "creator": { "nickname": "Ada", "id": "1" },
+                "variables": [
+                    {
+                        "name": "region",
+                        "used": true,
+                        "declared": true,
+                        "label": "Where you are tomorrow",
+                        "description": "Asked by the quiz at the start.",
+                        "values": [{ "value": "north", "label": "North Coast" }, { "value": "harbour", "label": "Harbour" }]
+                    },
+                    {
+                        "name": "level",
+                        "used": true,
+                        "declared": true,
+                        "label": "Level",
+                        "values": [{ "value": "basic", "label": "Basic" }, { "value": "advanced" }]
+                    },
+                    {
+                        "name": "high-contrast",
+                        "used": false,
+                        "declared": true,
+                        "label": "High contrast",
+                        "values": [{ "value": "on" }]
+                    },
+                    { "name": "forecast.tmax", "used": true, "declared": false }
+                ]
+            }
+        },
+        {
+            "name": "list_items: overlays and annotations with their conditions",
+            "op": { "op": "list_items", "input": { "to": 30 } },
+            "result": {
+                "items": [
+                    {
+                        "kind": "annotations",
+                        "ref": "2026-11-02T09:00:00.000Z",
+                        "creator": { "nickname": "Ada", "id": "1" },
+                        "own": true,
+                        "type": "text",
+                        "name": "Camera",
+                        "start": 0,
+                        "end": 60,
+                        "text": "The camera moves in on the map.",
+                        "tags": ["shot-medium", "shot-close"],
+                        "condition": { "level": ["basic", "advanced"] }
+                    },
+                    {
+                        "kind": "overlays",
+                        "ref": "2026-11-01T10:00:00.000Z",
+                        "type": "quiz",
+                        "name": "Where are you tomorrow?",
+                        "start": 2,
+                        "end": 10,
+                        "box": { "left": 20, "top": 20, "width": 60, "height": 50 },
+                        "text": "Where are you tomorrow?"
+                    },
+                    {
+                        "kind": "overlays",
+                        "ref": "2026-11-01T10:00:01.000Z",
+                        "type": "text",
+                        "name": "North coast",
+                        "start": 20,
+                        "end": 40,
+                        "box": { "left": 5, "top": 70, "width": 60, "height": 20 },
+                        "text": "Fresh westerly wind on the north coast.",
+                        "condition": { "region": "north" }
+                    },
+                    {
+                        "kind": "overlays",
+                        "ref": "2026-11-01T10:00:02.000Z",
+                        "type": "text",
+                        "name": "Harbour",
+                        "start": 20,
+                        "end": 40,
+                        "box": { "left": 5, "top": 70, "width": 60, "height": 20 },
+                        "text": "A calm day at the harbour.",
+                        "condition": { "region": "harbour", "level": { "not": "basic" } }
+                    }
+                ],
+                "total": 4
+            }
+        },
+        {
+            "name": "read_transcript: the conditions of cues",
+            "op": { "op": "read_transcript", "input": { "to": 30 } },
+            "result": {
+                "lang": "en",
+                "languages": ["en"],
+                "cues": [
+                    { "start": 1, "end": 6, "text": "Good evening, here is tomorrow's weather." },
+                    {
+                        "start": 21,
+                        "end": 26,
+                        "text": "On the north coast, expect a fresh westerly wind.",
+                        "condition": { "region": "north" }
+                    },
+                    {
+                        "start": 21,
+                        "end": 26,
+                        "text": "At the harbour the day stays calm.",
+                        "condition": { "region": "harbour" }
+                    }
+                ],
+                "total": 3
+            }
+        },
+        {
+            "name": "find_in_transcript: a cue's condition",
+            "op": { "op": "find_in_transcript", "input": { "query": "harbour" } },
+            "result": {
+                "lang": "en",
+                "matches": [
+                    {
+                        "start": 21,
+                        "end": 26,
+                        "text": "At the harbour the day stays calm.",
+                        "condition": { "region": "harbour" }
+                    }
+                ],
+                "total": 1
+            }
+        },
+        {
+            "name": "add_overlay: a condition, a clause on no value written as a list, and a binding",
+            "op": {
+                "op": "add_overlay",
+                "input": {
+                    "start": 60,
+                    "end": 70,
+                    "box": { "left": 10, "top": 10, "width": 30, "height": 10 },
+                    "body": {
+                        "frametrail:type": "text",
+                        "frametrail:attributes": { "text": "&lt;p&gt;Choose where you are first.&lt;/p&gt;" }
+                    },
+                    "condition": { "region": null, "level": { "not": null } },
+                    "bindings": { "text": "forecast.summary" }
+                }
+            },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:03.001Z",
+                "type": "text",
+                "start": 60,
+                "end": 70,
+                "box": { "left": 10, "top": 10, "width": 30, "height": 10 },
+                "text": "Choose where you are first.",
+                "condition": { "region": [null], "level": { "not": [null] } }
+            },
+            "inverse": { "method": "remove", "args": ["overlays", "2026-11-01T10:00:03.001Z"] },
+            "after": [
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/4",
+                    "value": {
+                        "target": {
+                            "selector": {
+                                "value": "t=60,70&xywh=percent:10,10,30,10",
+                                "type": "FragmentSelector",
+                                "conformsTo": "http://www.w3.org/TR/media-frags/"
+                            },
+                            "type": "Video",
+                            "source": "1_1790000000_forecast.mp4"
+                        },
+                        "body": {
+                            "frametrail:type": "text",
+                            "frametrail:attributes": { "text": "&lt;p&gt;Choose where you are first.&lt;/p&gt;" }
+                        },
+                        "frametrail:condition": { "region": [null], "level": { "not": [null] } },
+                        "frametrail:bindings": { "text": "forecast.summary" },
+                        "generator": {
+                            "type": "Software",
+                            "name": "FrameTrail-Conversational-UI",
+                            "model": "mistral-medium-latest",
+                            "provider": "mistral"
+                        },
+                        "type": "Annotation",
+                        "frametrail:type": "Overlay",
+                        "creator": { "nickname": "Ada", "type": "Person", "id": "1" },
+                        "created": "2026-11-01T10:00:03.001Z",
+                        "@context": ["http://www.w3.org/ns/anno.jsonld", "https://frametrail.org/ns/context.jsonld"]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "add_overlay: an empty condition is none",
+            "op": {
+                "op": "add_overlay",
+                "input": {
+                    "start": 60,
+                    "end": 70,
+                    "box": { "left": 10, "top": 10, "width": 30, "height": 10 },
+                    "body": {
+                        "frametrail:type": "text",
+                        "frametrail:attributes": { "text": "&lt;p&gt;For everyone&lt;/p&gt;" }
+                    },
+                    "condition": {}
+                }
+            },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:03.001Z",
+                "type": "text",
+                "start": 60,
+                "end": 70,
+                "box": { "left": 10, "top": 10, "width": 30, "height": 10 },
+                "text": "For everyone"
+            },
+            "inverse": { "method": "remove", "args": ["overlays", "2026-11-01T10:00:03.001Z"] },
+            "after": [
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/4",
+                    "value": {
+                        "target": {
+                            "selector": {
+                                "value": "t=60,70&xywh=percent:10,10,30,10",
+                                "type": "FragmentSelector",
+                                "conformsTo": "http://www.w3.org/TR/media-frags/"
+                            },
+                            "type": "Video",
+                            "source": "1_1790000000_forecast.mp4"
+                        },
+                        "body": {
+                            "frametrail:type": "text",
+                            "frametrail:attributes": { "text": "&lt;p&gt;For everyone&lt;/p&gt;" }
+                        },
+                        "generator": {
+                            "type": "Software",
+                            "name": "FrameTrail-Conversational-UI",
+                            "model": "mistral-medium-latest",
+                            "provider": "mistral"
+                        },
+                        "type": "Annotation",
+                        "frametrail:type": "Overlay",
+                        "creator": { "nickname": "Ada", "type": "Person", "id": "1" },
+                        "created": "2026-11-01T10:00:03.001Z",
+                        "@context": ["http://www.w3.org/ns/anno.jsonld", "https://frametrail.org/ns/context.jsonld"]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "add_overlay: a clause of no form",
+            "op": {
+                "op": "add_overlay",
+                "input": {
+                    "start": 60,
+                    "end": 70,
+                    "box": { "left": 10, "top": 10, "width": 30, "height": 10 },
+                    "body": { "frametrail:type": "text", "frametrail:attributes": { "text": "&lt;p&gt;Hi&lt;/p&gt;" } },
+                    "condition": { "region": { "is": "north" } }
+                }
+            },
+            "error": {
+                "code": "invalid",
+                "errors": [
+                    { "path": "/condition/region/not", "message": "is required" },
+                    { "path": "/condition/region/is", "message": "is not allowed" }
+                ]
+            }
+        },
+        {
+            "name": "update_overlay: the condition replaced whole",
+            "op": {
+                "op": "update_overlay",
+                "input": { "ref": "2026-11-01T10:00:02.000Z", "condition": { "region": ["harbour", "north"] } }
+            },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:02.000Z",
+                "type": "text",
+                "name": "Harbour",
+                "start": 20,
+                "end": 40,
+                "box": { "left": 5, "top": 70, "width": 60, "height": 20 },
+                "text": "A calm day at the harbour.",
+                "condition": { "region": ["harbour", "north"] }
+            },
+            "inverse": {
+                "method": "update",
+                "args": [
+                    "overlays",
+                    "2026-11-01T10:00:02.000Z",
+                    { "generator": null, "frametrail:condition": { "region": "harbour", "level": { "not": "basic" } } }
+                ]
+            },
+            "after": [
+                { "op": "remove", "path": "/hypervideo/contents/2/frametrail:condition/level" },
+                {
+                    "op": "replace",
+                    "path": "/hypervideo/contents/2/frametrail:condition/region",
+                    "value": ["harbour", "north"]
+                },
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/2/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_overlay: a condition on no value",
+            "op": { "op": "update_overlay", "input": { "ref": "2026-11-01T10:00:01.000Z", "condition": { "region": null } } },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:01.000Z",
+                "type": "text",
+                "name": "North coast",
+                "start": 20,
+                "end": 40,
+                "box": { "left": 5, "top": 70, "width": 60, "height": 20 },
+                "text": "Fresh westerly wind on the north coast.",
+                "condition": { "region": [null] }
+            },
+            "inverse": {
+                "method": "update",
+                "args": [
+                    "overlays",
+                    "2026-11-01T10:00:01.000Z",
+                    { "generator": null, "frametrail:condition": { "region": "north" } }
+                ]
+            },
+            "after": [
+                { "op": "replace", "path": "/hypervideo/contents/1/frametrail:condition/region", "value": [null] },
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/1/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_overlay: no more condition",
+            "op": { "op": "update_overlay", "input": { "ref": "2026-11-01T10:00:01.000Z", "condition": null } },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:01.000Z",
+                "type": "text",
+                "name": "North coast",
+                "start": 20,
+                "end": 40,
+                "box": { "left": 5, "top": 70, "width": 60, "height": 20 },
+                "text": "Fresh westerly wind on the north coast."
+            },
+            "inverse": {
+                "method": "update",
+                "args": [
+                    "overlays",
+                    "2026-11-01T10:00:01.000Z",
+                    { "generator": null, "frametrail:condition": { "region": "north" } }
+                ]
+            },
+            "after": [
+                { "op": "remove", "path": "/hypervideo/contents/1/frametrail:condition" },
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/1/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_overlay: a condition on an overlay without one",
+            "op": {
+                "op": "update_overlay",
+                "input": { "ref": "2026-11-01T10:00:03.000Z", "condition": { "level": "advanced" } }
+            },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:03.000Z",
+                "type": "counter",
+                "name": "Highest temperature",
+                "start": 45,
+                "end": 55,
+                "box": { "left": 70, "top": 10, "width": 20, "height": 15 },
+                "condition": { "level": "advanced" }
+            },
+            "inverse": {
+                "method": "update",
+                "args": ["overlays", "2026-11-01T10:00:03.000Z", { "frametrail:condition": null, "generator": null }]
+            },
+            "after": [
+                { "op": "add", "path": "/hypervideo/contents/3/frametrail:condition", "value": { "level": "advanced" } },
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/3/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_overlay: the same condition changes nothing",
+            "op": {
+                "op": "update_overlay",
+                "input": { "ref": "2026-11-01T10:00:01.000Z", "condition": { "region": "north" } }
+            },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:01.000Z",
+                "type": "text",
+                "name": "North coast",
+                "start": 20,
+                "end": 40,
+                "box": { "left": 5, "top": 70, "width": 60, "height": 20 },
+                "text": "Fresh westerly wind on the north coast.",
+                "condition": { "region": "north" }
+            },
+            "inverse": null,
+            "after": []
+        },
+        {
+            "name": "update_overlay: other bindings",
+            "op": {
+                "op": "update_overlay",
+                "input": { "ref": "2026-11-01T10:00:03.000Z", "bindings": { "from": "forecast.tmin" } }
+            },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:03.000Z",
+                "type": "counter",
+                "name": "Highest temperature",
+                "start": 45,
+                "end": 55,
+                "box": { "left": 70, "top": 10, "width": 20, "height": 15 }
+            },
+            "inverse": {
+                "method": "update",
+                "args": [
+                    "overlays",
+                    "2026-11-01T10:00:03.000Z",
+                    { "generator": null, "frametrail:bindings": { "from": null, "to": "forecast.tmax" } }
+                ]
+            },
+            "after": [
+                { "op": "remove", "path": "/hypervideo/contents/3/frametrail:bindings/to" },
+                { "op": "add", "path": "/hypervideo/contents/3/frametrail:bindings/from", "value": "forecast.tmin" },
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/3/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_overlay: no more bindings",
+            "op": { "op": "update_overlay", "input": { "ref": "2026-11-01T10:00:03.000Z", "bindings": null } },
+            "result": {
+                "kind": "overlays",
+                "ref": "2026-11-01T10:00:03.000Z",
+                "type": "counter",
+                "name": "Highest temperature",
+                "start": 45,
+                "end": 55,
+                "box": { "left": 70, "top": 10, "width": 20, "height": 15 }
+            },
+            "inverse": {
+                "method": "update",
+                "args": [
+                    "overlays",
+                    "2026-11-01T10:00:03.000Z",
+                    { "generator": null, "frametrail:bindings": { "to": "forecast.tmax" } }
+                ]
+            },
+            "after": [
+                { "op": "remove", "path": "/hypervideo/contents/3/frametrail:bindings" },
+                {
+                    "op": "add",
+                    "path": "/hypervideo/contents/3/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_overlay: a binding to no variable name",
+            "op": { "op": "update_overlay", "input": { "ref": "2026-11-01T10:00:03.000Z", "bindings": { "to": 14 } } },
+            "error": { "code": "invalid", "errors": [{ "path": "/bindings/to", "message": "must be string, is number" }] }
+        },
+        {
+            "name": "add_annotation: a condition and how its values relate",
+            "op": {
+                "op": "add_annotation",
+                "input": {
+                    "start": 90,
+                    "end": 110,
+                    "body": {
+                        "frametrail:type": "text",
+                        "frametrail:attributes": { "text": "&lt;p&gt;From a close-up back to a medium shot.&lt;/p&gt;" }
+                    },
+                    "tags": ["shot-close", "shot-medium"],
+                    "tagRelation": "evolving",
+                    "condition": { "level": "advanced" }
+                }
+            },
+            "result": {
+                "kind": "annotations",
+                "ref": "2026-11-02T09:00:01.001Z",
+                "creator": { "nickname": "Ada", "id": "1" },
+                "own": true,
+                "type": "text",
+                "start": 90,
+                "end": 110,
+                "text": "From a close-up back to a medium shot.",
+                "tags": ["shot-close", "shot-medium"],
+                "condition": { "level": "advanced" }
+            },
+            "inverse": { "method": "remove", "args": ["annotations", "2026-11-02T09:00:01.001Z"] },
+            "after": [
+                {
+                    "op": "add",
+                    "path": "/annotations/files/1/2",
+                    "value": {
+                        "target": {
+                            "selector": {
+                                "value": "t=90,110",
+                                "type": "FragmentSelector",
+                                "conformsTo": "http://www.w3.org/TR/media-frags/"
+                            },
+                            "type": "Video",
+                            "source": "1_1790000000_forecast.mp4"
+                        },
+                        "body": {
+                            "frametrail:type": "text",
+                            "frametrail:attributes": { "text": "&lt;p&gt;From a close-up back to a medium shot.&lt;/p&gt;" }
+                        },
+                        "frametrail:tags": ["shot-close", "shot-medium"],
+                        "frametrail:condition": { "level": "advanced" },
+                        "frametrail:tagRelation": "evolving",
+                        "generator": {
+                            "type": "Software",
+                            "name": "FrameTrail-Conversational-UI",
+                            "model": "mistral-medium-latest",
+                            "provider": "mistral"
+                        },
+                        "type": "Annotation",
+                        "frametrail:type": "Annotation",
+                        "creator": { "nickname": "Ada", "type": "Person", "id": "1" },
+                        "created": "2026-11-02T09:00:01.001Z",
+                        "@context": ["http://www.w3.org/ns/anno.jsonld", "https://frametrail.org/ns/context.jsonld"]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "add_annotation: a relation of no kind",
+            "op": {
+                "op": "add_annotation",
+                "input": {
+                    "start": 90,
+                    "end": 110,
+                    "body": { "frametrail:type": "text", "frametrail:attributes": { "text": "&lt;p&gt;Hi&lt;/p&gt;" } },
+                    "tagRelation": "sideBySide"
+                }
+            },
+            "error": {
+                "code": "invalid",
+                "errors": [{ "path": "/tagRelation", "message": "must be one of \"evolving\", \"contrasting\", null" }]
+            }
+        },
+        {
+            "name": "update_annotation: contrasting values, and no more condition",
+            "op": {
+                "op": "update_annotation",
+                "input": { "ref": "2026-11-02T09:00:00.000Z", "tagRelation": "contrasting", "condition": null }
+            },
+            "result": {
+                "kind": "annotations",
+                "ref": "2026-11-02T09:00:00.000Z",
+                "creator": { "nickname": "Ada", "id": "1" },
+                "own": true,
+                "type": "text",
+                "name": "Camera",
+                "start": 0,
+                "end": 60,
+                "text": "The camera moves in on the map.",
+                "tags": ["shot-medium", "shot-close"]
+            },
+            "inverse": {
+                "method": "update",
+                "args": [
+                    "annotations",
+                    "2026-11-02T09:00:00.000Z",
+                    {
+                        "generator": null,
+                        "frametrail:tagRelation": "evolving",
+                        "frametrail:condition": { "level": ["basic", "advanced"] }
+                    }
+                ]
+            },
+            "after": [
+                { "op": "remove", "path": "/annotations/files/1/0/frametrail:condition" },
+                { "op": "replace", "path": "/annotations/files/1/0/frametrail:tagRelation", "value": "contrasting" },
+                {
+                    "op": "add",
+                    "path": "/annotations/files/1/0/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_annotation: no more relation",
+            "op": { "op": "update_annotation", "input": { "ref": "2026-11-02T09:00:00.000Z", "tagRelation": null } },
+            "result": {
+                "kind": "annotations",
+                "ref": "2026-11-02T09:00:00.000Z",
+                "creator": { "nickname": "Ada", "id": "1" },
+                "own": true,
+                "type": "text",
+                "name": "Camera",
+                "start": 0,
+                "end": 60,
+                "text": "The camera moves in on the map.",
+                "tags": ["shot-medium", "shot-close"],
+                "condition": { "level": ["basic", "advanced"] }
+            },
+            "inverse": {
+                "method": "update",
+                "args": ["annotations", "2026-11-02T09:00:00.000Z", { "generator": null, "frametrail:tagRelation": "evolving" }]
+            },
+            "after": [
+                { "op": "remove", "path": "/annotations/files/1/0/frametrail:tagRelation" },
+                {
+                    "op": "add",
+                    "path": "/annotations/files/1/0/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "update_annotation: no relation where there is none",
+            "op": { "op": "update_annotation", "input": { "ref": "2026-11-02T09:00:01.000Z", "tagRelation": null } },
+            "result": {
+                "kind": "annotations",
+                "ref": "2026-11-02T09:00:01.000Z",
+                "creator": { "nickname": "Ada", "id": "1" },
+                "own": true,
+                "type": "text",
+                "name": "Sources",
+                "start": 60,
+                "end": 90,
+                "text": "Forecast data from the weather service."
+            },
+            "inverse": null,
+            "after": []
+        },
+        {
+            "name": "update_annotation: a condition on an annotation without one",
+            "op": {
+                "op": "update_annotation",
+                "input": { "ref": "2026-11-02T09:00:01.000Z", "condition": { "level": "basic" } }
+            },
+            "result": {
+                "kind": "annotations",
+                "ref": "2026-11-02T09:00:01.000Z",
+                "creator": { "nickname": "Ada", "id": "1" },
+                "own": true,
+                "type": "text",
+                "name": "Sources",
+                "start": 60,
+                "end": 90,
+                "text": "Forecast data from the weather service.",
+                "condition": { "level": "basic" }
+            },
+            "inverse": {
+                "method": "update",
+                "args": ["annotations", "2026-11-02T09:00:01.000Z", { "frametrail:condition": null, "generator": null }]
+            },
+            "after": [
+                { "op": "add", "path": "/annotations/files/1/1/frametrail:condition", "value": { "level": "basic" } },
+                {
+                    "op": "add",
+                    "path": "/annotations/files/1/1/generator",
+                    "value": {
+                        "type": "Software",
+                        "name": "FrameTrail-Conversational-UI",
+                        "model": "mistral-medium-latest",
+                        "provider": "mistral"
+                    }
+                }
+            ]
+        }
+    ]
+}

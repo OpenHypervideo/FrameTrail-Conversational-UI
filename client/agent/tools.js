@@ -125,7 +125,7 @@
 
         docs = docs || documents();
 
-        var inlined = util.inlineSchema(operation.input, ops.OPERATIONS_ID, docs, function(uri) {
+        var inlined = util.inlineSchema(ops.inputSchema(operation.name), ops.OPERATIONS_ID, docs, function(uri) {
             if (uri.indexOf(FRAMETRAIL_SCHEMAS) !== 0) { return undefined; }
             var full = util.inlineSchema({ $ref: uri }, uri, docs);
             return (JSON.stringify(full).length > INLINE_LIMIT) ? { type: typeOf(full) } : full;

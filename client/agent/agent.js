@@ -429,7 +429,8 @@
                     return hit(finding.kind, finding.ref)
                         || (isObject(finding.related) && hit(finding.related.kind, finding.related.ref))
                         || (finding.kind === 'subtitles' && touched.kinds.subtitles)
-                        || ((finding.kind === 'chapters' || finding.kind === 'hypervideo') && touched.kinds.chapters);
+                        || (finding.kind === 'chapters' && touched.kinds.chapters)
+                        || (finding.kind === 'hypervideo' && (touched.kinds.chapters || touched.kinds.contentViews));
                 });
 
             }
@@ -437,7 +438,7 @@
             function checkMessage(list) {
                 return '[Automatic check of your changes]\n' + list.map(function(finding) {
                     return '- ' + finding.severity + ' (' + finding.rule + ', ' + finding.kind
-                        + ((finding.ref !== undefined) ? ' ' + JSON.stringify(finding.ref) : '') + '): ' + finding.message;
+                        + ((finding.ref !== undefined && finding.ref !== null) ? ' ' + JSON.stringify(finding.ref) : '') + '): ' + finding.message;
                 }).join('\n') + '\nFix what you caused, or say why it is right as it is.';
             }
 

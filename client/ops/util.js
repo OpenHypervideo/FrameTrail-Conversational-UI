@@ -359,6 +359,7 @@
      * as plain text on one line. Blocks are separated by empty lines; a block
      * whose first or second line is a timing line is a cue, everything else
      * (header, NOTE, STYLE, REGION) is skipped, and so is a cue without text.
+     * A cue whose identifier is a condition on the viewers' variables (FrameTrailVariables.cueCondition()) has it as condition.
      */
     function cues(vtt) {
 
@@ -385,7 +386,11 @@
             var timing = TIMING.exec(lines[at]),
                 text   = plainText(lines.slice(at + 1).join('\n'));
             if (text === '') { return; }
-            result.push({ start: vttSeconds(timing[1]), end: vttSeconds(timing[2]), text: text });
+            var cue       = { start: vttSeconds(timing[1]), end: vttSeconds(timing[2]), text: text },
+                // A cue shown only to some viewers carries its condition as its identifier (FrameTrail 1.5.6 and later).
+                condition = (at === 1 && window.FrameTrailVariables) ? window.FrameTrailVariables.cueCondition(lines[0]) : null;
+            if (condition) { cue.condition = condition; }
+            result.push(cue);
         });
 
         return result;

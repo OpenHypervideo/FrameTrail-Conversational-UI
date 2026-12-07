@@ -1,0 +1,390 @@
+{
+    "bundle": "hypervideo",
+    "formatVersion": 1,
+    "id": "1",
+    "hypervideo": {
+        "meta": {
+            "name": "Tomorrow's Weather",
+            "description": "A forecast that plays differently for each region.",
+            "thumb": null,
+            "posterFrame": null,
+            "creator": "Ada",
+            "creatorId": "1",
+            "created": 1790000000000,
+            "lastchanged": 1791000000000
+        },
+        "config": {
+            "openAnnotations": "dynamic",
+            "autohideControls": false,
+            "captionsVisible": false,
+            "clipTimeVisible": false,
+            "theme": "",
+            "layoutArea": {
+                "areaTop": [],
+                "areaBottom": [],
+                "areaLeft": [],
+                "areaRight": [
+                    {
+                        "type": "Transcript",
+                        "name": "Transcript",
+                        "transcriptSource": "en"
+                    }
+                ]
+            }
+        },
+        "clips": [
+            {
+                "resourceId": "1",
+                "src": "1_1790000000_forecast.mp4",
+                "duration": 120,
+                "start": 0,
+                "end": 120,
+                "in": 0,
+                "out": 120
+            }
+        ],
+        "globalEvents": {},
+        "customCSS": "",
+        "contents": [
+            {
+                "@context": [
+                    "http://www.w3.org/ns/anno.jsonld",
+                    "https://frametrail.org/ns/context.jsonld"
+                ],
+                "creator": {
+                    "nickname": "Ada",
+                    "type": "Person",
+                    "id": "1"
+                },
+                "created": "2026-11-01T10:00:00.000Z",
+                "type": "Annotation",
+                "frametrail:type": "Overlay",
+                "frametrail:tags": [],
+                "target": {
+                    "type": "Video",
+                    "source": "1_1790000000_forecast.mp4",
+                    "selector": {
+                        "conformsTo": "http://www.w3.org/TR/media-frags/",
+                        "type": "FragmentSelector",
+                        "value": "t=2,10&xywh=percent:20,20,60,50"
+                    }
+                },
+                "body": {
+                    "type": "TextualBody",
+                    "frametrail:type": "quiz",
+                    "format": "text/html",
+                    "value": "",
+                    "frametrail:name": "Where are you tomorrow?",
+                    "frametrail:attributes": {
+                        "questionType": "multipleChoice",
+                        "question": "Where are you tomorrow?",
+                        "answers": [
+                            {
+                                "text": "On the north coast",
+                                "set": {
+                                    "region": "north"
+                                }
+                            },
+                            {
+                                "text": "At the harbour",
+                                "set": {
+                                    "region": "harbour"
+                                }
+                            }
+                        ]
+                    }
+                },
+                "frametrail:pause": true
+            },
+            {
+                "@context": [
+                    "http://www.w3.org/ns/anno.jsonld",
+                    "https://frametrail.org/ns/context.jsonld"
+                ],
+                "creator": {
+                    "nickname": "Ada",
+                    "type": "Person",
+                    "id": "1"
+                },
+                "created": "2026-11-01T10:00:01.000Z",
+                "type": "Annotation",
+                "frametrail:type": "Overlay",
+                "frametrail:tags": [],
+                "target": {
+                    "type": "Video",
+                    "source": "1_1790000000_forecast.mp4",
+                    "selector": {
+                        "conformsTo": "http://www.w3.org/TR/media-frags/",
+                        "type": "FragmentSelector",
+                        "value": "t=20,40&xywh=percent:5,70,60,20"
+                    }
+                },
+                "body": {
+                    "type": "TextualBody",
+                    "frametrail:type": "text",
+                    "format": "text/html",
+                    "value": "",
+                    "frametrail:name": "North coast",
+                    "frametrail:attributes": {
+                        "text": "&lt;p&gt;Fresh westerly wind on the north coast.&lt;/p&gt;"
+                    }
+                },
+                "frametrail:condition": {
+                    "region": "north"
+                }
+            },
+            {
+                "@context": [
+                    "http://www.w3.org/ns/anno.jsonld",
+                    "https://frametrail.org/ns/context.jsonld"
+                ],
+                "creator": {
+                    "nickname": "Ada",
+                    "type": "Person",
+                    "id": "1"
+                },
+                "created": "2026-11-01T10:00:02.000Z",
+                "type": "Annotation",
+                "frametrail:type": "Overlay",
+                "frametrail:tags": [],
+                "target": {
+                    "type": "Video",
+                    "source": "1_1790000000_forecast.mp4",
+                    "selector": {
+                        "conformsTo": "http://www.w3.org/TR/media-frags/",
+                        "type": "FragmentSelector",
+                        "value": "t=20,40&xywh=percent:5,70,60,20"
+                    }
+                },
+                "body": {
+                    "type": "TextualBody",
+                    "frametrail:type": "text",
+                    "format": "text/html",
+                    "value": "",
+                    "frametrail:name": "Harbour",
+                    "frametrail:attributes": {
+                        "text": "&lt;p&gt;A calm day at the harbour.&lt;/p&gt;"
+                    }
+                },
+                "frametrail:condition": {
+                    "region": "harbour",
+                    "level": {
+                        "not": "basic"
+                    }
+                }
+            },
+            {
+                "@context": [
+                    "http://www.w3.org/ns/anno.jsonld",
+                    "https://frametrail.org/ns/context.jsonld"
+                ],
+                "creator": {
+                    "nickname": "Ada",
+                    "type": "Person",
+                    "id": "1"
+                },
+                "created": "2026-11-01T10:00:03.000Z",
+                "type": "Annotation",
+                "frametrail:type": "Overlay",
+                "frametrail:tags": [],
+                "target": {
+                    "type": "Video",
+                    "source": "1_1790000000_forecast.mp4",
+                    "selector": {
+                        "conformsTo": "http://www.w3.org/TR/media-frags/",
+                        "type": "FragmentSelector",
+                        "value": "t=45,55&xywh=percent:70,10,20,15"
+                    }
+                },
+                "body": {
+                    "type": "Dataset",
+                    "frametrail:type": "counter",
+                    "format": "application/x-frametrail-counter",
+                    "frametrail:name": "Highest temperature",
+                    "frametrail:attributes": {
+                        "from": 0,
+                        "to": 14,
+                        "suffix": "°"
+                    }
+                },
+                "frametrail:bindings": {
+                    "to": "forecast.tmax"
+                }
+            }
+        ],
+        "chapters": [],
+        "subtitles": [
+            {
+                "src": "en.vtt",
+                "srclang": "en"
+            }
+        ]
+    },
+    "annotations": {
+        "index": {
+            "mainAnnotation": "1",
+            "annotationfiles": {
+                "1": {
+                    "name": "Ada",
+                    "description": "Ada's annotations",
+                    "created": 1790000000,
+                    "lastchanged": 1791000000500,
+                    "hidden": false,
+                    "owner": "Ada",
+                    "ownerId": "1"
+                }
+            }
+        },
+        "files": {
+            "1": [
+                {
+                    "@context": [
+                        "http://www.w3.org/ns/anno.jsonld",
+                        "https://frametrail.org/ns/context.jsonld"
+                    ],
+                    "creator": {
+                        "nickname": "Ada",
+                        "type": "Person",
+                        "id": "1"
+                    },
+                    "created": "2026-11-02T09:00:00.000Z",
+                    "type": "Annotation",
+                    "frametrail:type": "Annotation",
+                    "frametrail:tags": [
+                        "shot-medium",
+                        "shot-close"
+                    ],
+                    "frametrail:tagRelation": "evolving",
+                    "frametrail:uri": null,
+                    "frametrail:condition": {
+                        "level": [
+                            "basic",
+                            "advanced"
+                        ]
+                    },
+                    "target": {
+                        "type": "Video",
+                        "source": "1_1790000000_forecast.mp4",
+                        "selector": {
+                            "conformsTo": "http://www.w3.org/TR/media-frags/",
+                            "type": "FragmentSelector",
+                            "value": "t=0,60"
+                        }
+                    },
+                    "body": {
+                        "type": "TextualBody",
+                        "frametrail:type": "text",
+                        "format": "text/html",
+                        "value": "",
+                        "frametrail:name": "Camera",
+                        "frametrail:attributes": {
+                            "text": "&lt;p&gt;The camera moves in on the map.&lt;/p&gt;"
+                        }
+                    }
+                },
+                {
+                    "@context": [
+                        "http://www.w3.org/ns/anno.jsonld",
+                        "https://frametrail.org/ns/context.jsonld"
+                    ],
+                    "creator": {
+                        "nickname": "Ada",
+                        "type": "Person",
+                        "id": "1"
+                    },
+                    "created": "2026-11-02T09:00:01.000Z",
+                    "type": "Annotation",
+                    "frametrail:type": "Annotation",
+                    "frametrail:tags": [],
+                    "frametrail:uri": null,
+                    "target": {
+                        "type": "Video",
+                        "source": "1_1790000000_forecast.mp4",
+                        "selector": {
+                            "conformsTo": "http://www.w3.org/TR/media-frags/",
+                            "type": "FragmentSelector",
+                            "value": "t=60,90"
+                        }
+                    },
+                    "body": {
+                        "type": "TextualBody",
+                        "frametrail:type": "text",
+                        "format": "text/html",
+                        "value": "",
+                        "frametrail:name": "Sources",
+                        "frametrail:attributes": {
+                            "text": "&lt;p&gt;Forecast data from the weather service.&lt;/p&gt;"
+                        }
+                    }
+                }
+            ]
+        }
+    },
+    "resources": {
+        "1": {
+            "name": "Forecast",
+            "type": "video",
+            "src": "1_1790000000_forecast.mp4",
+            "thumb": "1_1790000000_thumb_forecast.png",
+            "creator": "Ada",
+            "creatorId": "1",
+            "created": 1790000000
+        }
+    },
+    "tagdefinitions": {
+        "shot": {
+            "label": "Field Size",
+            "scale": "ordinal"
+        },
+        "shot-medium": {
+            "label": "medium shot",
+            "group": "shot",
+            "rank": 2
+        },
+        "shot-close": {
+            "label": "close-up",
+            "group": "shot",
+            "rank": 3
+        }
+    },
+    "variables": {
+        "region": {
+            "label": "Where you are tomorrow",
+            "description": "Asked by the quiz at the start.",
+            "values": [
+                {
+                    "value": "north",
+                    "label": "North Coast"
+                },
+                {
+                    "value": "harbour",
+                    "label": "Harbour"
+                }
+            ]
+        },
+        "level": {
+            "label": "Level",
+            "values": [
+                {
+                    "value": "basic",
+                    "label": "Basic"
+                },
+                {
+                    "value": "advanced"
+                }
+            ]
+        },
+        "high-contrast": {
+            "label": "High contrast",
+            "values": [
+                {
+                    "value": "on"
+                }
+            ],
+            "remember": true
+        }
+    },
+    "subtitles": {
+        "en": "WEBVTT\n\nintro\n00:00:01.000 --> 00:00:06.000\nGood evening, here is tomorrow's weather.\n\n{\"region\": \"north\"}\n00:00:21.000 --> 00:00:26.000\nOn the north coast, expect a fresh westerly wind.\n\n{\"region\": \"harbour\"}\n00:00:21.000 --> 00:00:26.000\nAt the harbour the day stays calm.\n\n00:00:45.000 --> 00:00:50.000\nTemperatures rise to fourteen degrees.\n"
+    }
+}

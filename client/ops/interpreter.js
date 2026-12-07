@@ -38,13 +38,16 @@
         NAMES       = { overlays: 'overlay', annotations: 'annotation', chapters: 'chapter' },
         CALLS       = ['add', 'update', 'remove', 'setLayout', 'setSubtitles'];
 
+    var SCHEMAS = 'https://frametrail.org/schemas/1/';
+
     // Time map segments without chapters: the shortest of these that makes at most 12 segments.
     var SEGMENT_LENGTHS = [30, 60, 120, 300, 600, 900, 1800, 3600];
 
     var LIMITS = { list_items: 100, read_transcript: 200, find_in_transcript: 50 };
 
     var validatorInstance = null,
-        byName            = null;
+        byName            = null,
+        offeredInputs     = null;
 
 
     /* ------------------------------------------------------------------ */
@@ -74,6 +77,73 @@
         return op;
     }
 
+    // The schemas of this FrameTrail, by $id.
+    function frameTrailSchemas() {
+        var documents = {};
+        window.FrameTrailSchemas.forEach(function(schema) { documents[schema.$id.split('#')[0]] = schema; });
+        return documents;
+    }
+
+    // Whether a reference into FrameTrail's schemas points at something this FrameTrail's schemas have.
+    function resolves(uri, documents) {
+        var hash = uri.indexOf('#'),
+            node = documents[(hash >= 0) ? uri.slice(0, hash) : uri];
+        ((hash >= 0) ? uri.slice(hash + 1) : '').split('/').slice(1).forEach(function(token) {
+            var key = decodeURIComponent(token).replace(/~1/g, '/').replace(/~0/g, '~');
+            node = (isObject(node) || Array.isArray(node)) ? node[key] : undefined;
+        });
+        return node !== undefined;
+    }
+
+    // Whether a schema refers to a part of FrameTrail's schemas that this FrameTrail does not have.
+    function refersToMissing(schema, documents) {
+        if (Array.isArray(schema)) {
+            return schema.some(function(node) { return refersToMissing(node, documents); });
+        }
+        if (!isObject(schema)) { return false; }
+        if (typeof schema.$ref === 'string' && schema.$ref.indexOf(SCHEMAS) === 0 && !resolves(schema.$ref, documents)) { return true; }
+        return Object.keys(schema).some(function(key) { return refersToMissing(schema[key], documents); });
+    }
+
+    /**
+     * I return the operations' inputs as this FrameTrail offers them, by operation: { input, missing }. An input property whose schema refers to a part of FrameTrail's schemas this FrameTrail does not have (it came with a later version, as conditions with 1.5.6) is left out of input and named in missing: neither validated nor offered as a tool's parameter, and refused when given.
+     */
+    function offered() {
+
+        if (!offeredInputs) {
+
+            var documents = frameTrailSchemas(),
+                inputs    = {};
+
+            manifest().operations.forEach(function(op) {
+
+                var input   = clone(op.input),
+                    missing = Object.keys(isObject(input.properties) ? input.properties : {}).filter(function(name) {
+                        return refersToMissing(input.properties[name], documents);
+                    });
+
+                missing.forEach(function(name) { delete input.properties[name]; });
+                if (Array.isArray(input.required)) {
+                    input.required = input.required.filter(function(name) { return missing.indexOf(name) < 0; });
+                }
+
+                inputs[op.name] = { input: input, missing: missing };
+
+            });
+
+            offeredInputs = inputs;
+
+        }
+
+        return offeredInputs;
+
+    }
+
+    // An operation's input schema as this FrameTrail offers it (offered()).
+    function inputSchema(name) {
+        return offered()[requireOperation(name).name].input;
+    }
+
     /**
      * I return a FrameTrailSchema validator that knows FrameTrail's schemas,
      * the manifest's (as the document OPERATIONS_ID: $defs/<name> for the
@@ -86,7 +156,7 @@
             var defs = Object.assign({}, manifest().$defs);
 
             manifest().operations.forEach(function(op) {
-                defs[op.name + '-input']  = op.input;
+                defs[op.name + '-input']  = offered()[op.name].input;
                 defs[op.name + '-output'] = op.output;
             });
 
@@ -121,6 +191,9 @@
             ['/target/selector/frametrail:rotation', '/rotation'],
             ['/frametrail:tags', '/tags'],
             ['/frametrail:events', '/events'],
+            ['/frametrail:condition', '/condition'],
+            ['/frametrail:bindings', '/bindings'],
+            ['/frametrail:tagRelation', '/tagRelation'],
             ['/body', '/body']
         ];
         for (var i = 0; i < rules.length; i++) {
@@ -349,6 +422,62 @@
 
     }
 
+    /**
+     * I list the viewer variables: those the hypervideo names (FrameTrailVariables.usedNames(): the conditions of its overlays, code snippets and annotations, what its quizzes and hotspots set, its overlays' bindings; and the conditions of its subtitle cues) and, where the store knows the declarations (variables()), every declared one: the declared first, in their order, then the others as they are found. null without FrameTrailVariables (a FrameTrail before variables).
+     */
+    function variablesOf(store, overlays, annotations) {
+
+        var Variables = window.FrameTrailVariables;
+
+        if (!Variables) { return null; }
+
+        var hypervideo = store.getHypervideo(),
+            snippets   = (isObject(hypervideo) && Array.isArray(hypervideo.contents) ? hypervideo.contents : []).filter(function(item) {
+                return isObject(item) && item['frametrail:type'] === 'CodeSnippet';
+            }),
+            used       = Variables.usedNames({ hypervideo: { contents: overlays.concat(snippets) }, annotations: { files: { all: annotations } } });
+
+        subtitleLanguages(store).forEach(function(lang) {
+            var entry = store.get('subtitles', lang);
+            util.cues(entry && entry.vtt).forEach(function(cue) {
+                Object.keys(cue.condition || {}).forEach(function(name) {
+                    if (Variables.isName(name) && used.indexOf(name) < 0) { used.push(name); }
+                });
+            });
+        });
+
+        var known    = (typeof store.variables === 'function') ? store.variables() : null,
+            declared = isObject(known) ? Variables.declarationsOf({ variables: known }).variables : null,
+            names    = declared ? Object.keys(declared) : [];
+
+        used.forEach(function(name) { if (names.indexOf(name) < 0) { names.push(name); } });
+
+        return names.map(function(name) {
+
+            var variable = { name: name, used: used.indexOf(name) >= 0 };
+
+            if (Variables.BUILTIN_NAMES.indexOf(name) >= 0) { variable.builtin = true; }
+
+            if (declared) {
+                variable.declared = has(declared, name);
+                if (variable.declared) {
+                    var entry = declared[name];
+                    if (entry.label !== name) { variable.label = entry.label; }
+                    if (entry.description !== '') { variable.description = entry.description; }
+                    if (entry.values) {
+                        variable.values = entry.values.map(function(value) {
+                            return (value.label !== value.value) ? { value: value.value, label: value.label } : { value: value.value };
+                        });
+                    }
+                }
+            }
+
+            return variable;
+
+        });
+
+    }
+
     function inspectHypervideo(store) {
 
         var hypervideo  = store.getHypervideo(),
@@ -399,6 +528,9 @@
             if (meta.creator !== undefined)   { result.creator.nickname = String(meta.creator); }
             if (meta.creatorId !== undefined) { result.creator.id = String(meta.creatorId); }
         }
+
+        var variables = variablesOf(store, overlays, annotations);
+        if (variables && variables.length) { result.variables = variables; }
 
         return result;
 
@@ -523,14 +655,6 @@
             urlpreview: ['embed'],
             video:      ['alternateVideoFile']
         };
-
-    var SCHEMAS = 'https://frametrail.org/schemas/1/';
-
-    function frameTrailSchemas() {
-        var documents = {};
-        window.FrameTrailSchemas.forEach(function(schema) { documents[schema.$id.split('#')[0]] = schema; });
-        return documents;
-    }
 
     // The frametrail:type values a body schema's alternatives allow.
     function bodyTypes(body) {
@@ -760,8 +884,16 @@
 
     function execute(store, op, input, context) {
 
-        var given  = (input === undefined) ? {} : input,
-            errors = validateInput(op.name, given);
+        var given   = (input === undefined) ? {} : input,
+            missing = offered()[op.name].missing.filter(function(name) { return isObject(given) && has(given, name); });
+
+        if (missing.length) {
+            throw opError('invalid', 'Invalid input', missing.map(function(name) {
+                return { path: '/' + name, message: 'is not known to this FrameTrail; a later version has it' };
+            }));
+        }
+
+        var errors = validateInput(op.name, given);
 
         if (errors.length) {
             throw opError('invalid', 'Invalid input', errors);
@@ -1001,6 +1133,7 @@
         manifest:       manifest,
         operation:      operation,
         validator:      validator,
+        inputSchema:    inputSchema,
         validateInput:  validateInput,
         validateOutput: validateOutput,
         run:            run,

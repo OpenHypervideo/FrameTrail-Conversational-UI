@@ -656,7 +656,7 @@ describe('lint (FrameTrail\'s, on a store)', () => {
 
     test('reads from a model store what FrameTrailLint.partsOf() reads from its bundle', () => {
         const { context, ops, ns } = environment();
-        for (const [name, options] of [['lecture', { duration: 600 }], ['lecture', {}], ['legacy', {}], ['project', { hypervideoId: '4' }], ['project', { hypervideoId: '7', duration: 140 }]]) {
+        for (const [name, options] of [['lecture', { duration: 600 }], ['lecture', {}], ['legacy', {}], ['project', { hypervideoId: '4' }], ['project', { hypervideoId: '7', duration: 140 }], ['variables', {}]]) {
             const data  = fixtureData(name),
                   store = ops.modelStore(data, Object.assign({ user: { id: '1', name: 'Ada', role: 'admin' } }, options));
             assert.deepStrictEqual(json(ns.lint.collect(store)), json(context.FrameTrailLint.partsOf(data, options)), name + ' ' + JSON.stringify(options));
@@ -1257,6 +1257,43 @@ describe('agent.tools', () => {
             const offered = op.effect === 'read' || !op.preconditions.includes('canEditHypervideo');
             assert.equal(names.includes(op.name), offered, op.name);
         }
+    });
+
+    test('on a FrameTrail before variables (1.5.6), conditions, bindings and tag relations are not offered, and refused when given', () => {
+        const { context } = load({ frameTrail: true }),
+              ns  = context.FrameTrailConversationalUI,
+              ops = ns.ops;
+        // FrameTrail's schemas as an earlier FrameTrail has them: no condition or bindings, nothing that refers to them, no tag relation.
+        vm.runInContext(`(function strip(node) {
+            if (Array.isArray(node)) { node.forEach(strip); return; }
+            if (!node || typeof node !== 'object') { return; }
+            if (node.$defs) { delete node.$defs.condition; delete node.$defs.bindings; }
+            if (node.properties) {
+                delete node.properties['frametrail:tagRelation'];
+                Object.keys(node.properties).forEach(function(name) {
+                    var ref = node.properties[name] && node.properties[name].$ref;
+                    if (typeof ref === 'string' && (ref.endsWith('/condition') || ref.endsWith('/bindings'))) { delete node.properties[name]; }
+                });
+            }
+            Object.keys(node).forEach(function(key) { strip(node[key]); });
+        })(FrameTrailSchemas);`, context);
+        const store  = lecture(ops, { id: '1', name: 'Ada', role: 'user' }),
+              tools  = json(ns.agent.tools(store)),
+              params = (name) => Object.keys(tools.find((tool) => tool.function.name === name).function.parameters.properties);
+        assert.deepEqual(params('add_overlay'), ['start', 'end', 'box', 'rotation', 'keyframes', 'body', 'tags', 'pause', 'events']);
+        assert.deepEqual(params('update_overlay'), ['ref', 'start', 'end', 'box', 'rotation', 'keyframes', 'body', 'tags', 'pause', 'events']);
+        assert.deepEqual(params('add_annotation'), ['start', 'end', 'body', 'tags', 'pause']);
+        assert.deepEqual(params('update_annotation'), ['ref', 'start', 'end', 'body', 'tags', 'pause']);
+        const input = { start: 20, end: 30, box: { left: 10, top: 10, width: 20, height: 10 }, body: { 'frametrail:type': 'text', 'frametrail:attributes': { text: '&lt;p&gt;Hi&lt;/p&gt;' } } };
+        assert.throws(() => ops.run(store, 'add_overlay', Object.assign({ condition: { region: 'north' }, bindings: { text: 'name' } }, input)), (e) => {
+            assert.equal(e.code, 'invalid');
+            assert.deepEqual(json(e.errors), [
+                { path: '/condition', message: 'is not known to this FrameTrail; a later version has it' },
+                { path: '/bindings', message: 'is not known to this FrameTrail; a later version has it' }
+            ]);
+            return true;
+        });
+        assert.equal(ops.run(store, 'add_overlay', input).type, 'text');
     });
 
 });
@@ -2177,6 +2214,26 @@ describe('agent.conversation', () => {
         assert.deepEqual(json(turn.lint), []);
         assert.deepEqual(store.transactions.length, 1);
         assert.equal(adapter.requests.length, 4);
+    });
+
+    test('findings about the layout go back to the model after a change of the content views', async () => {
+        const { ns, ops } = environment(),
+              store   = lectureStore(ops),
+              checks  = [],
+              adapter = scripted([
+                  calls(call('aaaaaaaa1', 'set_layout_area', { area: 'bottom', contentViews: [{ type: 'QuizResults', name: 'Results' }] })),
+                  says('Added a Quiz Results view.'),
+                  (body) => {
+                      const last = body.messages[body.messages.length - 1];
+                      assert.match(last.content, /^\[Automatic check of your changes\]\n- warning \(quiz-results-empty, hypervideo\): The layout has a Quiz Results view/);
+                      return completion(says('There is no quiz yet, so the view stays empty until one is added.'));
+                  }
+              ]),
+              turn = await talk(ns, store, adapter).send('Add a view of the quiz results below the video', { check: (findings) => checks.push(findings.map((finding) => finding.rule)) });
+        assert.deepEqual(json(checks), [['quiz-results-empty']]);
+        assert.equal(turn.state, 'done');
+        assert.deepEqual(json(turn.lint).map((finding) => finding.rule), ['quiz-results-empty']);
+        assert.equal(adapter.requests.length, 3);
     });
 
     test('on a FrameTrail without FrameTrailLint a turn keeps its changes, and the console says once that they are not checked', async () => {

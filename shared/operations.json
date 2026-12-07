@@ -25,7 +25,11 @@
                 "own": {"description": "Annotations: the user's own.", "type": "boolean"},
                 "text": {"description": "The beginning of the item's text, as plain text.", "type": "string"},
                 "src": {"description": "What the item shows: a file name or a URL.", "type": "string"},
-                "tags": {"type": "array", "items": {"type": "string"}}
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "condition": {
+                    "description": "Overlays and annotations: shown only to viewers whose variables are as this says (frametrail:condition, as stored). Missing: shown to everyone.",
+                    "type": "object"
+                }
             }
         },
         "box": {
@@ -81,7 +85,7 @@
         },
         {
             "name": "inspect_hypervideo",
-            "description": "Summarize the hypervideo: name, duration, the time range item times fall in, subtitle languages, the content views around the video, the number of overlays, annotations and chapters, a time map (chapters, or equal segments, with the overlays and annotations that start in each), and what the user may change. Start here.",
+            "description": "Summarize the hypervideo: name, duration, the time range item times fall in, subtitle languages, the content views around the video, the number of overlays, annotations and chapters, a time map (chapters, or equal segments, with the overlays and annotations that start in each), the viewer variables, and what the user may change. Start here.",
             "kind": "hypervideo",
             "effect": "read",
             "scope": "hypervideo",
@@ -208,7 +212,38 @@
                         "description": "The user may change overlays, chapters, subtitles and content views.",
                         "type": "boolean"
                     },
-                    "canAnnotate": {"description": "The user may add annotations, and change their own.", "type": "boolean"}
+                    "canAnnotate": {"description": "The user may add annotations, and change their own.", "type": "boolean"},
+                    "variables": {
+                        "description": "The viewer variables: those the hypervideo names (in conditions, in what quizzes and hotspots set, in overlays' bindings, in subtitle cues) and, where the library's declarations are known, every one it declares. Conditions and sets use these names and values. Missing when there are none.",
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["name", "used"],
+                            "properties": {
+                                "name": {"type": "string"},
+                                "used": {"description": "The hypervideo names it.", "type": "boolean"},
+                                "declared": {
+                                    "description": "The library declares it. Missing where the declarations are not known (in the editor).",
+                                    "type": "boolean"
+                                },
+                                "builtin": {
+                                    "description": "A value FrameTrail knows by itself: now.time, now.hour, now.daypart, now.date, now.weekday, language, paired.",
+                                    "type": "boolean"
+                                },
+                                "label": {"description": "Its name as editors see it.", "type": "string"},
+                                "description": {"type": "string"},
+                                "values": {
+                                    "description": "The values it can have; missing: any value.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "required": ["value"],
+                                        "properties": {"value": {"type": "string"}, "label": {"type": "string"}}
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -326,7 +361,11 @@
                             "properties": {
                                 "start": {"type": "number"},
                                 "end": {"type": "number"},
-                                "text": {"type": "string"}
+                                "text": {"type": "string"},
+                                "condition": {
+                                    "description": "The cue is shown only to viewers whose variables are as this says: its WebVTT identifier, the line above its timing, a JSON object.",
+                                    "type": "object"
+                                }
                             }
                         }
                     },
@@ -372,7 +411,11 @@
                             "properties": {
                                 "start": {"type": "number"},
                                 "end": {"type": "number"},
-                                "text": {"type": "string"}
+                                "text": {"type": "string"},
+                                "condition": {
+                                    "description": "The cue is shown only to viewers whose variables are as this says.",
+                                    "type": "object"
+                                }
                             }
                         }
                     },
@@ -456,6 +499,14 @@
                     "events": {
                         "$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/overlayEvents",
                         "description": "JavaScript run on the overlay's events (onReady, onStart, onEnd, onClick). Only when code is asked for: a pause at the start is pause, motion is the attribute animation."
+                    },
+                    "condition": {
+                        "$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/condition",
+                        "description": "Show the overlay only to viewers whose variables are as this says: one clause per variable name, all of which must hold. A clause is a value (the variable has it), null (it has none), a list (one of these) or { \"not\": … } (none of these). Leave it out to show the overlay to everyone."
+                    },
+                    "bindings": {
+                        "$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/bindings",
+                        "description": "Attributes that show a viewer variable's value while it has one: { <attribute>: <variable name> }, e.g. { \"to\": \"forecast.tmax\" } for a counter. The stored attribute is what viewers without a value see."
                     }
                 }
             },
@@ -512,6 +563,14 @@
                     "events": {
                         "description": "Changes to the events (JavaScript run on onReady, onStart, onEnd, onClick) as a JSON Merge Patch; null removes them all. Only when code is asked for: a pause at the start is pause, motion is the attribute animation.",
                         "type": ["object", "null"]
+                    },
+                    "condition": {
+                        "description": "The new condition on the viewers' variables (as for add_overlay), replacing the old one whole; null removes it, so that everyone sees the overlay.",
+                        "oneOf": [{"$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/condition"}, {"type": "null"}]
+                    },
+                    "bindings": {
+                        "description": "The new bindings of attributes to variables, replacing the old ones whole; null removes them.",
+                        "oneOf": [{"$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/bindings"}, {"type": "null"}]
                     }
                 }
             },
@@ -560,6 +619,14 @@
                     "pause": {
                         "description": "Pause the video when playback reaches the annotation's start, while the annotation is shown (in an open content view, or on phones paired with the player). FrameTrail's editor sets it for new quizzes.",
                         "type": "boolean"
+                    },
+                    "condition": {
+                        "$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/condition",
+                        "description": "Show the annotation only to viewers whose variables are as this says: one clause per variable name, all of which must hold. A clause is a value (the variable has it), null (it has none), a list (one of these) or { \"not\": … } (none of these). Leave it out to show it to everyone."
+                    },
+                    "tagRelation": {
+                        "$ref": "https://frametrail.org/schemas/1/annotation-file.schema.json#/$defs/annotation/properties/frametrail:tagRelation",
+                        "description": "How two or more of its tags that are values of one tag group relate, in their order in tags: evolving (the value changes from the first to the last over the annotation's time, as a zoom from a medium shot to a close-up) or contrasting (they stand against each other). Leave it out when they all hold at once."
                     }
                 }
             },
@@ -599,6 +666,14 @@
                     "pause": {
                         "description": "Whether the video pauses when playback reaches the annotation's start, while the annotation is shown.",
                         "type": "boolean"
+                    },
+                    "condition": {
+                        "description": "The new condition on the viewers' variables (as for add_annotation), replacing the old one whole; null removes it, so that everyone sees the annotation.",
+                        "oneOf": [{"$ref": "https://frametrail.org/schemas/1/common.schema.json#/$defs/condition"}, {"type": "null"}]
+                    },
+                    "tagRelation": {
+                        "$ref": "https://frametrail.org/schemas/1/annotation-file.schema.json#/$defs/annotation/properties/frametrail:tagRelation",
+                        "description": "How its tags that are values of one tag group relate: evolving or contrasting (as for add_annotation); null removes it, so that they all hold at once."
                     }
                 }
             },
@@ -675,7 +750,7 @@
         },
         {
             "name": "set_subtitles",
-            "description": "Set the subtitles of a language to a WebVTT text (beginning with WEBVTT), replacing what was there, or remove them with vtt null.",
+            "description": "Set the subtitles of a language to a WebVTT text (beginning with WEBVTT), replacing what was there, or remove them with vtt null. A cue shown only to some viewers has its condition as a JSON object on the line above its timing: keep it when you rewrite the cue.",
             "kind": "subtitles",
             "effect": "write",
             "scope": "hypervideo",
